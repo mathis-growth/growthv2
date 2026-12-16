@@ -19762,8 +19762,7 @@ async function modalImportarReembolsos() {
     <label>Plataforma<input name="plataforma" list="rebPlataformas" required placeholder="Nome usado na venda"></label>
     <datalist id="rebPlataformas">${[...new Set([...HV_PLAT.filter(p => !['Outra', 'Planilha-modelo do Growths'].includes(p)), ...plataformas.map(p => p.nome)])].map(p => `<option value="${esc(p)}"></option>`).join('')}</datalist>
     <label>Arquivo CSV ou Excel<input name="arquivo" type="file" accept=".csv,.txt,.xlsx,.xls" required></label>
-    <label class="chk"><input type="checkbox" name="semOriginal"> Registrar como histórico os reembolsos sem venda original localizada</label>
-    <label>Campanha para o histórico<select name="campanhaReb"><option value="">Selecione a campanha</option>${campanhas.map(c => `<option value="${c.id}">${esc(c.nome)}</option>`).join('')}</select></label>
+    <label>Campanha para reembolsos sem venda original<select name="campanhaReb"><option value="">Selecione a campanha, se houver vendas não localizadas</option>${campanhas.map(c => `<option value="${c.id}">${esc(c.nome)}</option>`).join('')}</select><span class="muted">Os IDs não encontrados podem ser registrados como reembolsos históricos após a conferência.</span></label>
     <div id="rebMapa"></div><div id="rebResumo"></div>
     <label class="chk" id="rebConfirma" hidden><input type="checkbox" name="confirmo"> Conferi e quero atualizar as vendas indicadas.</label>`, async (d) => {
       if (!A.conferido || !d.confirmo) throw new Error('Confira o arquivo e confirme a atualização.');
@@ -19776,7 +19775,7 @@ async function modalImportarReembolsos() {
   const limpar = () => { A.conferido = null; A.historico = null; A.aplicarConciliados = false; salvar.disabled = true; confirma.hidden = true; f.confirmo.checked = false; resumo.innerHTML = ''; };
   limpar();
   f.plataforma.oninput = limpar;
-  f.semOriginal.onchange = limpar; f.campanhaReb.onchange = limpar;
+  f.campanhaReb.onchange = limpar;
   const campos = [['id_externo','Código da transação'], ['data','Data do reembolso'], ['valor','Valor reembolsado (opcional)'], ['data_venda','Data da venda original (para histórico)'], ['bruto','Valor bruto da venda original (para histórico)'], ['produto','Produto (opcional)']];
   const nomesCampo = { id_externo: ['id pedido','id da venda','id da transacao','transacao','codigo da transacao','order id','id'], data: ['data de reembolso','data do reembolso','data reembolso','refund date','estorno'], valor: ['valor reembolsado','valor do reembolso','refund amount'], data_venda: ['data de pagamento','data de criacao','data da venda','data da compra','purchase date'], bruto: ['recebimento bruto','valor bruto','valor da venda','valor total de pagamento','valor produto principal'], produto: ['nome produto principal','produto','nome do produto'] };
   const desenhar = () => {
@@ -19798,9 +19797,10 @@ async function modalImportarReembolsos() {
       let erros = (r.linhas || []).filter(x => x.motivo);
       A.conferido = pedido; A.aplicarConciliados = !!r.ok;
       let extra = '', historicosPrevistos = 0;
-      if (f.semOriginal.checked) {
-        if (!f.campanhaReb.value || !(A.mapa.data_venda >= 0) || !(A.mapa.bruto >= 0)) throw new Error('Selecione a campanha, a data da venda e o valor bruto para registrar o histórico.');
-        const naoEncontrados = erros.filter(x => x.motivo === 'Venda não encontrada nesta plataforma');
+      const naoEncontrados = erros.filter(x => x.motivo === 'Venda não encontrada nesta plataforma');
+      if (naoEncontrados.length && !f.campanhaReb.value) extra = `<p>Selecione a campanha acima e clique em Conferir reembolsos para registrar os ${num(naoEncontrados.length)} IDs não localizados como histórico.</p>`;
+      if (naoEncontrados.length && f.campanhaReb.value) {
+        if (!(A.mapa.data_venda >= 0) || !(A.mapa.bruto >= 0)) throw new Error('Selecione a data da venda original e o valor bruto para registrar o histórico.');
         const faltantes = naoEncontrados.map(x => {
           const row = A.linhas[x.linha - 2], g = k => A.mapa[k] >= 0 ? String(row[A.mapa[k]] ?? '').trim() : '';
           return { id_externo: g('id_externo'), data: (impData(g('data')) || {}).d || '', data_venda: (impData(g('data_venda')) || {}).d || '', bruto: impNum(g('bruto')), produto: g('produto') };
