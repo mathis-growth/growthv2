@@ -7346,13 +7346,27 @@ async function impExecuta(V, onProgresso = () => {}) {
     }
     if (ids.size) {
       const itens = [...ids].map(x => JSON.parse(x));
-      const tamanhoLoteVinculo = 500, totalLotesVinculo = Math.ceil(itens.length / tamanhoLoteVinculo);
+      const tamanhoLoteVinculo = 50, totalLotesVinculo = Math.ceil(itens.length / tamanhoLoteVinculo);
+      const processaLoteVinculo = async (lote, identificador) => {
+        const atualizacao = await sb.rpc('importar_leads_vincular_campanha', { p_campanha: IMPST.campanhaVinculo, p_itens: lote });
+        if (!atualizacao.error) {
+          vinculadosExistentes += Number(atualizacao.data && atualizacao.data.vinculados || 0);
+          datasAtualizadas += Number(atualizacao.data && atualizacao.data.datas_atualizadas || 0);
+          return;
+        }
+        const porTempo = /timeout|57014|canceling statement/i.test(atualizacao.error.message || '');
+        if (porTempo && lote.length > 1) {
+          const meio = Math.ceil(lote.length / 2);
+          await processaLoteVinculo(lote.slice(0, meio), identificador + 'a');
+          await processaLoteVinculo(lote.slice(meio), identificador + 'b');
+          return;
+        }
+        erros.push(`Lote ${identificador} de vínculos: ${atualizacao.error.message}`);
+      };
       for (let i = 0; i < totalLotesVinculo; i++) {
         const lote = itens.slice(i * tamanhoLoteVinculo, (i + 1) * tamanhoLoteVinculo);
         onProgresso({ texto: `Vinculando lote ${i + 1} de ${totalLotesVinculo} · ${vinculadosExistentes} vinculados`, percentual: Math.min(95, 84 + Math.round((i / totalLotesVinculo) * 11)) });
-        const atualizacao = await sb.rpc('importar_leads_vincular_campanha', { p_campanha: IMPST.campanhaVinculo, p_itens: lote });
-        if (atualizacao.error) erros.push(`Lote ${i + 1} de vínculos: ${atualizacao.error.message}`);
-        else { vinculadosExistentes += Number(atualizacao.data && atualizacao.data.vinculados || 0); datasAtualizadas += Number(atualizacao.data && atualizacao.data.datas_atualizadas || 0); }
+        await processaLoteVinculo(lote, String(i + 1));
       }
     }
     // Cada linha válida representa uma inscrição. A chave estável torna a repetição
@@ -7367,17 +7381,28 @@ async function impExecuta(V, onProgresso = () => {}) {
       return { evento_key: `importacao:${chave}`, email: o.email || null, telefone: o.telefone || null, inscrito_em: o.criado_em || null,
         canal: o.canal_origem || null, utm_source: o.utm_source || null, utm_medium: o.utm_medium || null, utm_campaign: o.utm_campaign || null, utm_content: o.utm_content || null };
     }));
-    const tamanhoLoteInscricoes = 300, totalLotesInscricoes = Math.ceil(itensInscricao.length / tamanhoLoteInscricoes);
-    for (let i = 0; i < totalLotesInscricoes; i++) {
-      onProgresso({ texto: `Registrando inscrições e fontes · lote ${i + 1} de ${totalLotesInscricoes}`, percentual: Math.min(96, 95 + Math.round((i / totalLotesInscricoes) * 2)) });
-      const resultado = await sb.rpc('importar_inscricoes_campanha', { p_campanha: IMPST.campanhaVinculo, p_itens: itensInscricao.slice(i * tamanhoLoteInscricoes, (i + 1) * tamanhoLoteInscricoes) });
-      if (resultado.error) erros.push(`Lote de inscrições ${i + 1}: ${resultado.error.message}`);
-      else {
+    const tamanhoLoteInscricoes = 100, totalLotesInscricoes = Math.ceil(itensInscricao.length / tamanhoLoteInscricoes);
+    const processaLoteInscricao = async (lote, identificador) => {
+      const resultado = await sb.rpc('importar_inscricoes_campanha', { p_campanha: IMPST.campanhaVinculo, p_itens: lote });
+      if (!resultado.error) {
         inscricoesRegistradas += Number(resultado.data && resultado.data.inscricoes_registradas || 0);
         inscricoesJaRegistradas += Number(resultado.data && resultado.data.ja_registradas || 0);
         ambiguos += Number(resultado.data && resultado.data.ambiguas || 0);
         inscricoesSemCorrespondencia += Number(resultado.data && resultado.data.sem_contato_correspondente || 0);
+        return;
       }
+      const porTempo = /timeout|57014|canceling statement/i.test(resultado.error.message || '');
+      if (porTempo && lote.length > 1) {
+        const meio = Math.ceil(lote.length / 2);
+        await processaLoteInscricao(lote.slice(0, meio), identificador + 'a');
+        await processaLoteInscricao(lote.slice(meio), identificador + 'b');
+        return;
+      }
+      erros.push(`Lote ${identificador} de inscrições: ${resultado.error.message}`);
+    };
+    for (let i = 0; i < totalLotesInscricoes; i++) {
+      onProgresso({ texto: `Registrando inscrições e fontes · lote ${i + 1} de ${totalLotesInscricoes}`, percentual: Math.min(96, 95 + Math.round((i / totalLotesInscricoes) * 2)) });
+      await processaLoteInscricao(itensInscricao.slice(i * tamanhoLoteInscricoes, (i + 1) * tamanhoLoteInscricoes), String(i + 1));
     }
   }
   onProgresso({ texto: 'Gravando o resultado e atualizando a conferência…', percentual: 96 });
