@@ -117,9 +117,9 @@
     const existing = await q(db.from('atd_canais').select('workspace_id').eq('provedor','zernio').eq('externo_id',a.id).maybeSingle());
     if(existing && existing.workspace_id!==ws) throw new Error('Esta conta já pertence a outro workspace.');
     if(existing){
-      await q(db.from('atd_canais').update({ativo:true,status:'conectado'}).eq('workspace_id',ws).eq('provedor','zernio').eq('externo_id',a.id));
+      await q(db.from('atd_canais').update({ativo:true,status:'conectado',numero:a.numero}).eq('workspace_id',ws).eq('provedor','zernio').eq('externo_id',a.id));
     }
-    const row = await q(db.from('atd_canais').upsert({workspace_id:ws,provedor:'zernio',canal:a.canal,nome:a.nome,externo_id:a.id,status:'conectado'}, {onConflict:'provedor,externo_id',ignoreDuplicates:true}).select());
+    const row = await q(db.from('atd_canais').upsert({workspace_id:ws,provedor:'zernio',canal:a.canal,nome:a.nome,numero:a.numero,externo_id:a.id,status:'conectado'}, {onConflict:'provedor,externo_id',ignoreDuplicates:true}).select());
     const linked=await q(db.from('atd_canais').select('*').eq('workspace_id',ws).eq('provedor','zernio').eq('externo_id',a.id).single());
     await setupWebhook(linked,null);
     return json({ ok:true, canais:row });
@@ -261,8 +261,17 @@
     const raw=await zernio(zp(),'/accounts/'+encodeURIComponent(ch.externo_id)+'/health');
     const health=raw.data||raw,live=health.platformConnection?.status;
     const status=live==='connected'?'conectado':live==='disconnected'?'desconectado':ch.status;
-    if(status!==ch.status)await q(db.from('atd_canais').update({status}).eq('id',ch.id).eq('workspace_id',ws));
-    return json({status,phone_status:health.platformConnection?.phoneStatus||null,webhook_recebimento:health.platformConnection?.inboundWebhookSubscribed??null,verificado_em:health.platformConnection?.checkedAt||new Date().toISOString()});
+    let numero=ch.numero||null;
+    if(ch.canal==='whatsapp'){
+      try{
+        const info=await zernio(zp(),'/whatsapp/number-info?accountId='+encodeURIComponent(ch.externo_id));
+        const phone=(info.data||info).phone||{};
+        const digits=String(phone.display_phone_number||'').replace(/\D/g,'');
+        if(digits.length>=10&&digits.length<=15)numero=digits;
+      }catch{/* Saúde continua útil mesmo se o endpoint de número estiver indisponível. */}
+    }
+    if(status!==ch.status||numero!==ch.numero)await q(db.from('atd_canais').update({status,numero}).eq('id',ch.id).eq('workspace_id',ws));
+    return json({status,numero,phone_status:health.platformConnection?.phoneStatus||null,webhook_recebimento:health.platformConnection?.inboundWebhookSubscribed??null,verificado_em:health.platformConnection?.checkedAt||new Date().toISOString()});
   }
   if (ch.provedor !== 'evolution') throw new Error('Operação exclusiva da Evolution.');
   const cfg = await secret(ws), inst = encodeURIComponent(ch.externo_id);

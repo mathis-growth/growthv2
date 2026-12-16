@@ -197,9 +197,6 @@
         const buttons=tpl?.components?.find((c:any)=>String(c.type).toUpperCase()==='BUTTONS')?.buttons||[];
         if(source?.tipo!=='template'||String(buttons[index]?.type||'').toUpperCase()!=='QUICK_REPLY')throw Error('A saída precisa apontar para uma resposta rápida existente no template aprovado.');
       }
-      for(const edge of fluxo.edges.filter((e:any)=>/^resposta:\d{1,2}$/.test(String(e.saida||'')))){
-        if(fluxo.edges.some((candidate:any)=>candidate.origem===edge.origem&&candidate.saida==='seguir'))throw Error('Templates com respostas rápidas devem usar as saídas individuais dos botões.');
-      }
     }
     const formIds=[...new Set(fluxo.nodes.filter((n:any)=>n.tipo==='formulario').map((n:any)=>n.data.pesquisa_id))];
     if(formIds.length){const forms=await q(db.from('pesquisas').select('id').eq('workspace_id',ws).eq('ativa',true).eq('aceita_link_aberto',true).in('id',formIds));if(forms.length!==formIds.length)throw Error('Escolha formulários ativos com link aberto habilitado.');}

@@ -24,7 +24,12 @@ export function urlPublica(valor: string): URL {
   return u;
 }
 export function statusMensagem(atual: string, novo: string) {
-  const ordem: Record<string, number> = { enviando: 0, incerto: 0, falhou: 0, enviada: 1, entregue: 2, lida: 3 };
+  // Falhas chegam depois do aceite inicial do provedor; estados confirmados são terminais.
+  if (atual === 'lida') return atual;
+  if (atual === 'entregue') return novo === 'lida' ? novo : atual;
+  if (atual === 'falhou') return novo === 'entregue' || novo === 'lida' ? novo : atual;
+  if (novo === 'falhou') return novo;
+  const ordem: Record<string, number> = { enviando: 0, incerto: 0, enviada: 1, entregue: 2, lida: 3 };
   return (ordem[novo] ?? -1) >= (ordem[atual] ?? -1) ? novo : atual;
 }
 export function evolutionMensagem(d: any) {
@@ -182,9 +187,18 @@ export const providers: Record<string, {
         ? { type:'url', title:b.title, url:b.value }
         : { type:'postback', title:b.title, payload:b.value||b.title }) : [];
       if(buttons.length>3)throw new Error('O canal permite até 3 botões por mensagem.');
-      const r = await zernio(cfg.key, '/inbox/conversations/' + encodeURIComponent(cv.externo_id) + '/messages', 'POST', {
-        accountId:ch.externo_id,message:text||'',...mediaFields,...(formatted.length?{buttons:formatted}:{})
-      });
+      const ctaButton=ch.canal==='whatsapp'?buttons.find((b:any)=>b.kind==='url'):null;
+      if(ctaButton&&buttons.length!==1)throw new Error('No WhatsApp oficial, o botão de link deve ser enviado sozinho.');
+      const ctaType=String(mediaFields.attachmentType||'');
+      if(ctaButton&&ctaType&&ctaType!=='image')throw new Error('No WhatsApp oficial, o botão de link aceita texto ou cabeçalho com imagem. Envie vídeo, documento ou áudio em outra etapa.');
+      const ctaInteractive=ctaButton?{
+        type:'cta_url',
+        ...(mediaFields.attachmentUrl?{header:{type:'image',image:{link:mediaFields.attachmentUrl}}}:{}),
+        body:{text:text||' '},
+        action:{name:'cta_url',parameters:{display_text:ctaButton.title,url:ctaButton.value}}
+      }:null;
+      const body={accountId:ch.externo_id,...(ctaInteractive?{interactive:ctaInteractive}:{message:text||'',...mediaFields,...(formatted.length?{buttons:formatted}:{})})};
+      const r = await zernio(cfg.key, '/inbox/conversations/' + encodeURIComponent(cv.externo_id) + '/messages', 'POST', body);
       const id = r.data?.messageId || r.messageId;
       if (!id) throw new Error('O provedor não confirmou o identificador da mensagem.');
       return id;

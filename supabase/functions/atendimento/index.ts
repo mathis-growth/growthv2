@@ -24,7 +24,12 @@ export function urlPublica(valor: string): URL {
   return u;
 }
 export function statusMensagem(atual: string, novo: string) {
-  const ordem: Record<string, number> = { enviando: 0, incerto: 0, falhou: 0, enviada: 1, entregue: 2, lida: 3 };
+  // Falhas chegam depois do aceite inicial do provedor; estados confirmados são terminais.
+  if (atual === 'lida') return atual;
+  if (atual === 'entregue') return novo === 'lida' ? novo : atual;
+  if (atual === 'falhou') return novo === 'entregue' || novo === 'lida' ? novo : atual;
+  if (novo === 'falhou') return novo;
+  const ordem: Record<string, number> = { enviando: 0, incerto: 0, enviada: 1, entregue: 2, lida: 3 };
   return (ordem[novo] ?? -1) >= (ordem[atual] ?? -1) ? novo : atual;
 }
 export function evolutionMensagem(d: any) {
@@ -182,9 +187,18 @@ export const providers: Record<string, {
         ? { type:'url', title:b.title, url:b.value }
         : { type:'postback', title:b.title, payload:b.value||b.title }) : [];
       if(buttons.length>3)throw new Error('O canal permite até 3 botões por mensagem.');
-      const r = await zernio(cfg.key, '/inbox/conversations/' + encodeURIComponent(cv.externo_id) + '/messages', 'POST', {
-        accountId:ch.externo_id,message:text||'',...mediaFields,...(formatted.length?{buttons:formatted}:{})
-      });
+      const ctaButton=ch.canal==='whatsapp'?buttons.find((b:any)=>b.kind==='url'):null;
+      if(ctaButton&&buttons.length!==1)throw new Error('No WhatsApp oficial, o botão de link deve ser enviado sozinho.');
+      const ctaType=String(mediaFields.attachmentType||'');
+      if(ctaButton&&ctaType&&ctaType!=='image')throw new Error('No WhatsApp oficial, o botão de link aceita texto ou cabeçalho com imagem. Envie vídeo, documento ou áudio em outra etapa.');
+      const ctaInteractive=ctaButton?{
+        type:'cta_url',
+        ...(mediaFields.attachmentUrl?{header:{type:'image',image:{link:mediaFields.attachmentUrl}}}:{}),
+        body:{text:text||' '},
+        action:{name:'cta_url',parameters:{display_text:ctaButton.title,url:ctaButton.value}}
+      }:null;
+      const body={accountId:ch.externo_id,...(ctaInteractive?{interactive:ctaInteractive}:{message:text||'',...mediaFields,...(formatted.length?{buttons:formatted}:{})})};
+      const r = await zernio(cfg.key, '/inbox/conversations/' + encodeURIComponent(cv.externo_id) + '/messages', 'POST', body);
       const id = r.data?.messageId || r.messageId;
       if (!id) throw new Error('O provedor não confirmou o identificador da mensagem.');
       return id;
@@ -449,7 +463,7 @@ async function executarFluxo(ch:any,cv:any,flow:any,run:any,estado:any) {
       if(node.tipo==='botoes'&&buttons.some((b:any)=>b.kind==='url'&&!/^https:\/\//i.test(b.value)))throw new Error('O botão de link precisa de uma URL HTTPS.');
       if(node.tipo==='botoes'&&ch.canal==='instagram'&&ch.provedor!=='zernio')throw new Error('Botões no Instagram exigem conexão Zernio.');
       if(mediaUrl&&(!/^https:\/\//i.test(mediaUrl)||!['imagem','documento','video','audio'].includes(mediaType)))throw new Error('Configure uma URL HTTPS e o tipo de mídia.');
-      let attachment:any=null;
+      let attachment:any=null,attachmentBytes:Uint8Array|null=null;
       if(mediaUrl){
         const downloaded=await downloadPublicMedia(mediaUrl),bytes=downloaded.bytes,responseMime=downloaded.mime;
         if(responseMime.startsWith('image/')&&bytes.length>5*1024*1024)throw new Error('Imagens devem ter até 5 MB para manter compatibilidade com WhatsApp oficial.');
@@ -457,6 +471,7 @@ async function executarFluxo(ch:any,cv:any,flow:any,run:any,estado:any) {
         if(!allowed)throw new Error('O formato do arquivo não corresponde ao tipo selecionado.');
         const nome=String(node.data?.media_nome||'arquivo').replace(/[\\/\r\n]/g,'_').slice(0,150),path=`${ch.workspace_id}/${run.id}/${node.id}`;
         await q(db.storage.from('atendimento').upload(path,bytes,{contentType:responseMime,upsert:true}));
+        attachmentBytes=bytes;
         attachment={path,nome,mime:responseMime,tamanho:bytes.length};
       }
       const registroTexto=[text,...buttons.map((b:any,i:number)=>`${i+1}. ${b.title}${b.kind==='url'?` → ${b.value}`:''}`)].filter(Boolean).join('\n');
@@ -466,7 +481,7 @@ async function executarFluxo(ch:any,cv:any,flow:any,run:any,estado:any) {
       let attempted=false;
       try{
         const cfg=ch.provedor==='evolution'?await secret(ch.workspace_id):{key:zp()};
-        if(attachment){const signed=await q(db.storage.from('atendimento').createSignedUrl(attachment.path,300));attachment={...attachment,url:signed.signedUrl,bytes};}
+        if(attachment){const signed=await q(db.storage.from('atendimento').createSignedUrl(attachment.path,300));attachment={...attachment,url:signed.signedUrl,bytes:attachmentBytes};}
         attempted=true;
         const external=await adapter.send(cfg,ch,cv,text,attachment,node.tipo==='botoes'?{buttons,title:text,footer:String(node.data?.footer||'').slice(0,60)}:undefined);
         await q(db.rpc('atd_confirmar_envio',{p_mensagem:pending.id,p_externo:external}));
@@ -585,13 +600,13 @@ async function saveMedia(ch: any, msg: any) {
   }
   await q(db.from('atd_mensagens').update({ anexos: attachments }).eq('id', msg.id));
 }
-async function updateDelivery(ch: any, external: string, state: string, conversation?: string) {
+async function updateDelivery(ch: any, external: string, state: string, conversation?: string, deliveryError?: string|null) {
   let conversations = db.from('atd_conversas').select('id').eq('canal_id', ch.id);
   if (conversation) conversations = conversations.eq('externo_id', conversation);
   const cvs = await q(conversations);
   if (!cvs.length || !external) return;
   const rows = await q(db.from('atd_mensagens').select('id,status').in('conversa_id', cvs.map((c: any) => c.id)).eq('externo_id', external));
-  for (const row of rows) await q(db.from('atd_mensagens').update({ status: statusMensagem(row.status, state) }).eq('id', row.id).eq('status', row.status));
+  for (const row of rows) await q(db.from('atd_mensagens').update({ status: statusMensagem(row.status, state),...(state==='falhou'?{erro:(deliveryError||'A Zernio informou falha na entrega.').slice(0,220)}:{}) }).eq('id', row.id).eq('status', row.status));
 }
 async function webhook(req: Request, url: URL, raw: string) {
   const p = JSON.parse(raw);
@@ -635,7 +650,11 @@ async function webhook(req: Request, url: URL, raw: string) {
       if(normalized&&cvId&&normalized.mensagem.direcao==='recebida')
         EdgeRuntime.waitUntil(executarAutomacoes(ch,cvId,normalized.mensagem).catch(()=>console.error('atd automacoes worker falhou',ch.id)));
       const st: Record<string,string> = { 'message.delivered':'entregue','message.read':'lida','message.failed':'falhou' };
-      if (st[p.event]) await updateDelivery(ch, p.message?.platformMessageId || p.message?.id, st[p.event], p.conversation?.id || p.conversation?.platformConversationId);
+      if (st[p.event]) {
+        const providerError=p.event==='message.failed'?p.error||p.message?.error:null;
+        const detail=providerError?`${providerError.code?`Código ${providerError.code}: `:''}${providerError.message||providerError.title||''}`.trim():null;
+        await updateDelivery(ch,p.message?.platformMessageId||p.message?.id,st[p.event],p.conversation?.id||p.conversation?.platformConversationId,detail);
+      }
     }
   } else return json({ ok: false }, 400);
   return json({ ok: true });
@@ -661,7 +680,12 @@ async function zernioCandidates(ws: string) {
   }
   const accounts=Array.isArray(response?.accounts)?response.accounts:[];
   const normalized=accounts.filter((a:any)=>['instagram','whatsapp'].includes(a.platform))
-    .map((a:any)=>({id:String(a._id||a.id||a.accountId||''),canal:a.platform,nome:String(a.displayName||a.username||a.phoneNumber||a._id||a.id||'Conta Zernio').slice(0,120)}))
+    .map((a:any)=>{
+      const accountId=String(a._id||a.id||a.accountId||'');
+      const rawNumber=a.phoneNumber||a.phone?.display_phone_number||a.metadata?.displayPhoneNumber||a.username||'';
+      const digits=String(rawNumber).replace(/\D/g,'');
+      return {id:accountId,canal:a.platform,nome:String(a.displayName||a.username||a.phoneNumber||accountId||'Conta Zernio').slice(0,120),numero:a.platform==='whatsapp'&&digits.length>=10&&digits.length<=15?digits:null};
+    })
     .filter((a:any)=>/^[a-f0-9]{24}$/i.test(a.id));
   if(!normalized.length)return [];
   const ids=normalized.map((a:any)=>a.id);
@@ -1573,9 +1597,6 @@ async function handle(req: Request, b: any) {
         const buttons=tpl?.components?.find((c:any)=>String(c.type).toUpperCase()==='BUTTONS')?.buttons||[];
         if(source?.tipo!=='template'||String(buttons[index]?.type||'').toUpperCase()!=='QUICK_REPLY')throw Error('A saída precisa apontar para uma resposta rápida existente no template aprovado.');
       }
-      for(const edge of fluxo.edges.filter((e:any)=>/^resposta:\d{1,2}$/.test(String(e.saida||'')))){
-        if(fluxo.edges.some((candidate:any)=>candidate.origem===edge.origem&&candidate.saida==='seguir'))throw Error('Templates com respostas rápidas devem usar as saídas individuais dos botões.');
-      }
     }
     const formIds=[...new Set(fluxo.nodes.filter((n:any)=>n.tipo==='formulario').map((n:any)=>n.data.pesquisa_id))];
     if(formIds.length){const forms=await q(db.from('pesquisas').select('id').eq('workspace_id',ws).eq('ativa',true).eq('aceita_link_aberto',true).in('id',formIds));if(forms.length!==formIds.length)throw Error('Escolha formulários ativos com link aberto habilitado.');}
@@ -1930,9 +1951,9 @@ async function handle(req: Request, b: any) {
     const existing = await q(db.from('atd_canais').select('workspace_id').eq('provedor','zernio').eq('externo_id',a.id).maybeSingle());
     if(existing && existing.workspace_id!==ws) throw new Error('Esta conta já pertence a outro workspace.');
     if(existing){
-      await q(db.from('atd_canais').update({ativo:true,status:'conectado'}).eq('workspace_id',ws).eq('provedor','zernio').eq('externo_id',a.id));
+      await q(db.from('atd_canais').update({ativo:true,status:'conectado',numero:a.numero}).eq('workspace_id',ws).eq('provedor','zernio').eq('externo_id',a.id));
     }
-    const row = await q(db.from('atd_canais').upsert({workspace_id:ws,provedor:'zernio',canal:a.canal,nome:a.nome,externo_id:a.id,status:'conectado'}, {onConflict:'provedor,externo_id',ignoreDuplicates:true}).select());
+    const row = await q(db.from('atd_canais').upsert({workspace_id:ws,provedor:'zernio',canal:a.canal,nome:a.nome,numero:a.numero,externo_id:a.id,status:'conectado'}, {onConflict:'provedor,externo_id',ignoreDuplicates:true}).select());
     const linked=await q(db.from('atd_canais').select('*').eq('workspace_id',ws).eq('provedor','zernio').eq('externo_id',a.id).single());
     await setupWebhook(linked,null);
     return json({ ok:true, canais:row });
@@ -2074,8 +2095,17 @@ async function handle(req: Request, b: any) {
     const raw=await zernio(zp(),'/accounts/'+encodeURIComponent(ch.externo_id)+'/health');
     const health=raw.data||raw,live=health.platformConnection?.status;
     const status=live==='connected'?'conectado':live==='disconnected'?'desconectado':ch.status;
-    if(status!==ch.status)await q(db.from('atd_canais').update({status}).eq('id',ch.id).eq('workspace_id',ws));
-    return json({status,phone_status:health.platformConnection?.phoneStatus||null,webhook_recebimento:health.platformConnection?.inboundWebhookSubscribed??null,verificado_em:health.platformConnection?.checkedAt||new Date().toISOString()});
+    let numero=ch.numero||null;
+    if(ch.canal==='whatsapp'){
+      try{
+        const info=await zernio(zp(),'/whatsapp/number-info?accountId='+encodeURIComponent(ch.externo_id));
+        const phone=(info.data||info).phone||{};
+        const digits=String(phone.display_phone_number||'').replace(/\D/g,'');
+        if(digits.length>=10&&digits.length<=15)numero=digits;
+      }catch{/* Saúde continua útil mesmo se o endpoint de número estiver indisponível. */}
+    }
+    if(status!==ch.status||numero!==ch.numero)await q(db.from('atd_canais').update({status,numero}).eq('id',ch.id).eq('workspace_id',ws));
+    return json({status,numero,phone_status:health.platformConnection?.phoneStatus||null,webhook_recebimento:health.platformConnection?.inboundWebhookSubscribed??null,verificado_em:health.platformConnection?.checkedAt||new Date().toISOString()});
   }
   if (ch.provedor !== 'evolution') throw new Error('Operação exclusiva da Evolution.');
   const cfg = await secret(ws), inst = encodeURIComponent(ch.externo_id);

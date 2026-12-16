@@ -19,7 +19,12 @@ async function zernioCandidates(ws: string) {
   }
   const accounts=Array.isArray(response?.accounts)?response.accounts:[];
   const normalized=accounts.filter((a:any)=>['instagram','whatsapp'].includes(a.platform))
-    .map((a:any)=>({id:String(a._id||a.id||a.accountId||''),canal:a.platform,nome:String(a.displayName||a.username||a.phoneNumber||a._id||a.id||'Conta Zernio').slice(0,120)}))
+    .map((a:any)=>{
+      const accountId=String(a._id||a.id||a.accountId||'');
+      const rawNumber=a.phoneNumber||a.phone?.display_phone_number||a.metadata?.displayPhoneNumber||a.username||'';
+      const digits=String(rawNumber).replace(/\D/g,'');
+      return {id:accountId,canal:a.platform,nome:String(a.displayName||a.username||a.phoneNumber||accountId||'Conta Zernio').slice(0,120),numero:a.platform==='whatsapp'&&digits.length>=10&&digits.length<=15?digits:null};
+    })
     .filter((a:any)=>/^[a-f0-9]{24}$/i.test(a.id));
   if(!normalized.length)return [];
   const ids=normalized.map((a:any)=>a.id);
