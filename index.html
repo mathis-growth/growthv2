@@ -7206,7 +7206,7 @@ function impAutoMapa(alvo, cab) {
   [...alvo.campos.filter(c => c.req), ...alvo.campos.filter(c => !c.req)].forEach(c => { const i = acha(c); if (i >= 0) { mapa[c.k] = i; usados.add(i); } });
   return mapa;
 }
-const IMPST = { alvo: 'pessoas', cab: [], linhas: [], mapa: {}, refs: {}, existentes: new Set(), arquivo: '', res: null, q: null, extras: [] };
+const IMPST = { alvo: 'pessoas', cab: [], linhas: [], mapa: {}, refs: {}, existentes: new Set(), pessoasExistentes: [], arquivo: '', res: null, q: null, extras: [], listaCampanhas: [], campanhaVinculo: '' };
 /* campos personalizados do cliente entram no de-para como campos comuns (chave x:nome) e são gravados em extras */
 const impAlvoCompleto = k => ({ ...IMP_ALVOS[k], campos: IMP_ALVOS[k].campos.concat((IMPST.extras || []).map(e => ({ k: 'x:' + e.chave, l: e.rotulo + ' (personalizado)', t: e.tipo, extra: true, al: [e.chave, e.rotulo] }))) });
 /* validação completa: status de cada campo, linhas válidas e problemas */
@@ -7232,10 +7232,10 @@ function impValida() {
       const x = impConv(c, l[col], refs); if (x.vazio) { if (c.req) erros.push(`${c.l}: vazio`); else if (c.def != null) o[c.k] = c.def; } else if (x.erro) { if (c.req) erros.push(`${c.l}: ${x.erro}`); else if (c.def != null) o[c.k] = c.def; } else o[c.k] = x.v; });
     if (erros.length) { problemas.push({ n: i + 2, erros, linha: l }); return; }
     const dk = o[alvo.dedupe] != null ? pcNorm(o[alvo.dedupe]) : null;
-    if (dk && (IMPST.existentes.has(dk) || vistos.has(dk))) { ignoradas.push({ n: i + 2, motivo: vistos.has(dk) ? 'repetida no arquivo' : 'já existe no Growths', linha: l }); return; }
+    if (dk && (IMPST.existentes.has(dk) || vistos.has(dk))) { ignoradas.push({ n: i + 2, motivo: vistos.has(dk) ? 'repetida no arquivo' : 'já existe no Growths', linha: l, o }); return; }
     if (dk) vistos.add(dk);
     const tk = alvo.dedupe === 'email' && o.telefone && normFone(o.telefone) ? 'tel:' + normFone(o.telefone) : null;
-    if (tk && (IMPST.existentes.has(tk) || vistos.has(tk))) { ignoradas.push({ n: i + 2, motivo: vistos.has(tk) ? 'telefone repetido no arquivo' : 'telefone já existe no Growths', linha: l }); return; }
+    if (tk && (IMPST.existentes.has(tk) || vistos.has(tk))) { ignoradas.push({ n: i + 2, motivo: vistos.has(tk) ? 'telefone repetido no arquivo' : 'telefone já existe no Growths', linha: l, o }); return; }
     if (tk) vistos.add(tk);
     prontas.push({ n: i + 2, o });
   });
@@ -7245,7 +7245,9 @@ function impValida() {
 async function impCarregaRefs() {
   const w = S.ws, refs = { produtos: {}, pessoas: {}, campanhas: {}, ofertas: {} };
   (await q(sb.from('ofertas').select('id,nome').eq('workspace_id', w).limit(5000)).catch(() => [])).forEach(x => { refs.ofertas[pcNorm(x.nome)] = x.id; });
-  const [pr, pe, ca] = await Promise.all([q(sb.from('produtos').select('id,nome,tag').eq('workspace_id', w).limit(5000)), q(sb.from('pessoas').select('id,nome,email,telefone').eq('workspace_id', w).limit(50000)), q(sb.from('campanhas').select('id,nome').eq('workspace_id', w).limit(5000))]);
+  const [pr, pe, ca] = await Promise.all([q(sb.from('produtos').select('id,nome,tag').eq('workspace_id', w).limit(5000)), q(sb.from('pessoas').select('id,nome,email,telefone,campanha_id').eq('workspace_id', w).limit(50000)), q(sb.from('campanhas').select('id,nome').eq('workspace_id', w).limit(5000))]);
+  IMPST.pessoasExistentes = pe;
+  IMPST.listaCampanhas = ca;
   pr.forEach(x => { refs.produtos[pcNorm(x.nome)] = x.id; if (x.tag) refs.produtos[pcNorm(x.tag)] = x.id; });
   pe.forEach(x => { if (x.email) refs.pessoas[pcNorm(x.email)] = x.id; if (x.nome && !refs.pessoas[pcNorm(x.nome)]) refs.pessoas[pcNorm(x.nome)] = x.id; });
   ca.forEach(x => { refs.campanhas[pcNorm(x.nome)] = x.id; });
@@ -7258,6 +7260,7 @@ async function impCarregaRefs() {
   IMPST.existentes = ex;
 }
 async function impLerArquivo(f, txt) {
+  IMPST.campanhaVinculo = '';
   let linhas;
   if (f && /\.xlsx?$/i.test(f.name)) { const X = await pcXlsx(), wb = X.read(await f.arrayBuffer(), { type: 'array' }); linhas = X.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: '' }); }
   else linhas = pcCsv(f ? await f.text() : txt);
@@ -7279,13 +7282,13 @@ function montaLinha(alvoKey, o0) {
   const w = S.ws, r = { workspace_id: w }, o = {}, ex = {};
   Object.entries(o0).forEach(([k, v]) => { if (k.startsWith('x:')) { if (v != null && v !== '') ex[k.slice(2)] = v; } else o[k] = v; });
   r.extras = ex;
-  if (alvoKey === 'pessoas') { const { situacao, ...resto } = o; Object.assign(r, resto); r.captada = true; if (situacao === 'cliente') { r.status_funil = 'cliente'; r.status_cliente = 'ativo'; r.convertido_em = o.criado_em || new Date().toISOString(); } else r.status_funil = 'lead'; }
+  if (alvoKey === 'pessoas') { const { situacao, ...resto } = o; Object.assign(r, resto); r.captada = true; if (situacao === 'cliente') { r.status_funil = 'cliente'; r.status_cliente = 'ativo'; r.convertido_em = o.criado_em || new Date().toISOString(); } else r.status_funil = 'lead'; if (IMPST.campanhaVinculo) r.campanha_id = IMPST.campanhaVinculo; }
   else if (alvoKey === 'produtos') { Object.assign(r, o); r.recorrente = !!o.periodicidade; if (!o.periodicidade) r.periodicidade = null; }
-  else Object.assign(r, o);
+  else { Object.assign(r, o); if (alvoKey === 'vendas' && IMPST.campanhaVinculo) r.campanha_id = IMPST.campanhaVinculo; }
   return r;
 }
 async function impExecuta(V) {
-  const alvo = IMP_ALVOS[IMPST.alvo], tab = alvo.tabela; let ok = 0; const erros = [];
+  const alvo = IMP_ALVOS[IMPST.alvo], tab = alvo.tabela; let ok = 0, vinculadosExistentes = 0, jaNaCampanha = 0, preservadosOutraCampanha = 0, ambiguos = 0; const erros = [];
   let linhas = V.prontas.map(p => ({ n: p.n, r: montaLinha(IMPST.alvo, p.o) }));
   if (IMPST.alvo === 'produtos') { const tags = new Set((await q(sb.from('produtos').select('tag').eq('workspace_id', S.ws).limit(5000))).map(x => x.tag)); linhas.forEach(x => { let t = x.r.tag ? impSlug(x.r.tag) : impSlug(x.r.nome), b = t, i = 2; while (tags.has(t)) t = b + '-' + i++; tags.add(t); x.r.tag = t; }); }
   const grupos = {}; linhas.forEach(x => { (grupos[Object.keys(x.r).sort().join('|')] = grupos[Object.keys(x.r).sort().join('|')] || []).push(x); });
@@ -7295,7 +7298,27 @@ async function impExecuta(V) {
     if (!r1.error) { ok += lote.length; continue; }
     for (const x of lote) { const r2 = await sb.from(tab).insert(x.r); if (r2.error) erros.push(`linha ${x.n}: ${r2.error.message}`); else ok++; }
   }
-  return { ok, erros };
+  if (IMPST.alvo === 'pessoas' && IMPST.campanhaVinculo) {
+    const ignoradasGrowth = V.ignoradas.filter(x => ['já existe no Growths', 'telefone já existe no Growths'].includes(x.motivo));
+    const ids = new Set();
+    for (const item of ignoradasGrowth) {
+      const email = pcNorm(item.o && item.o.email || ''), telefone = normFone(item.o && item.o.telefone || '');
+      const porEmail = email ? IMPST.pessoasExistentes.filter(p => pcNorm(p.email || '') === email) : [];
+      const porTelefone = telefone ? IMPST.pessoasExistentes.filter(p => normFone(p.telefone || '') === telefone) : [];
+      const candidatos = [...new Map([...porEmail, ...porTelefone].map(p => [p.id, p])).values()];
+      if (candidatos.length !== 1) { if (candidatos.length > 1) ambiguos++; continue; }
+      const pessoa = candidatos[0];
+      if (pessoa.campanha_id === IMPST.campanhaVinculo) { jaNaCampanha++; continue; }
+      if (pessoa.campanha_id) { preservadosOutraCampanha++; continue; }
+      ids.add(pessoa.id);
+    }
+    if (ids.size) {
+      const atualizacao = await sb.from('pessoas').update({ campanha_id: IMPST.campanhaVinculo }).eq('workspace_id', S.ws).in('id', [...ids]).is('campanha_id', null).select('id');
+      if (atualizacao.error) erros.push('Não consegui vincular os Leads que já existiam: ' + atualizacao.error.message);
+      else vinculadosExistentes = (atualizacao.data || []).length;
+    }
+  }
+  return { ok, erros, vinculadosExistentes, jaNaCampanha, preservadosOutraCampanha, ambiguos };
 }
 /* cria um campo personalizado do cliente para uma coluna da planilha que não tem destino */
 function impNovoCampo(i) {
@@ -7316,10 +7339,15 @@ function impDesenha() {
   const alvo = IMP_ALVOS[IMPST.alvo];
   if (!IMPST.cab.length) { el.innerHTML = ''; return; }
   const V = impValida(), COR = { verde: ['good', 'Ok'], amarelo: ['warn', 'Atenção'], vermelho: ['bad', 'Falta'] };
-  const bloqueado = V.bloqueio.length > 0 || !V.prontas.length;
+  const podeVincularExistentes = IMPST.alvo === 'pessoas' && !!IMPST.campanhaVinculo && V.ignoradas.some(x => ['já existe no Growths', 'telefone já existe no Growths'].includes(x.motivo));
+  const bloqueado = V.bloqueio.length > 0 || (!V.prontas.length && !podeVincularExistentes);
   const opcoesCol = sel => `<option value="-1">— não importar —</option>` + IMPST.cab.map((h, i) => `<option value="${i}"${sel === i ? ' selected' : ''}>${esc(h || '(coluna ' + (i + 1) + ')')}</option>`).join('');
   const bg = { verde: 'var(--good-soft)', amarelo: 'var(--warn-soft)', vermelho: 'var(--bad-soft)' };
-  el.innerHTML = `<div class="panel"><div class="head"><div><h2 style="margin:0">2. De-para: arquivo × Growths</h2><span class="muted">Arquivo: <b>${esc(IMPST.arquivo)}</b> · ${IMPST.linhas.length} linha(s) · ${IMPST.cab.length} coluna(s). O sistema já ligou o que reconheceu; ajuste o que quiser nas caixas.</span></div>
+  const permiteVinculo = ['pessoas', 'vendas'].includes(IMPST.alvo);
+  const rotuloVinculo = IMPST.alvo === 'pessoas' ? 'Vincular os Leads desta importação à campanha' : 'Vincular todas as vendas desta importação à campanha';
+  const ajudaVinculo = IMPST.alvo === 'pessoas' ? 'Opcional. Leads novos são criados na campanha; os já existentes e sem campanha são vinculados sem alterar os demais campos. Quem já está em outra campanha permanece nela.' : 'Opcional. Sobrescreve a campanha mapeada no arquivo para todas as vendas deste lote.';
+  const campanhaHtml = permiteVinculo ? `<div class="panel"><div class="grid2"><label>${rotuloVinculo}<select id="impCampanha"><option value="">Não vincular por seleção</option>${IMPST.listaCampanhas.map(x => `<option value="${x.id}"${IMPST.campanhaVinculo === x.id ? ' selected' : ''}>${esc(x.nome)}</option>`).join('')}</select><span class="muted">${ajudaVinculo}</span></label></div></div>` : '';
+  el.innerHTML = `${campanhaHtml}<div class="panel"><div class="head"><div><h2 style="margin:0">2. De-para: arquivo × Growths</h2><span class="muted">Arquivo: <b>${esc(IMPST.arquivo)}</b> · ${IMPST.linhas.length} linha(s) · ${IMPST.cab.length} coluna(s). O sistema já ligou o que reconheceu; ajuste o que quiser nas caixas.</span></div>
     <div class="legend" style="gap:10px"><span class="pill good">Ok</span><span class="pill warn">Atenção: falta de um lado</span><span class="pill bad">Falta: obrigatório sem dado (a linha não entra)</span></div></div>
     <div class="tw"><table><thead><tr><th>Situação</th><th>Campo no Growths</th><th>Coluna do arquivo</th><th>Exemplos</th><th>O que acontece</th></tr></thead><tbody>
     ${V.campos.map(x => `<tr style="background:${bg[x.st]}"><td><span class="pill ${COR[x.st][0]}">${COR[x.st][1]}</span></td><td><b>${esc(x.c.l)}</b> ${x.c.req ? '<span class="pill neutral">obrigatório</span>' : ''}</td>
@@ -7329,9 +7357,10 @@ function impDesenha() {
     <div class="kpis">${kpi('Linhas no arquivo', num(IMPST.linhas.length), '')}${kpi('Prontas para importar', `<span style="color:var(--good)">${num(V.prontas.length)}</span>`, '')}${kpi('Com problema', `<span style="color:var(--bad)">${num(V.problemas.length)}</span>`, 'não serão importadas')}${kpi('Já existem', `<span style="color:var(--warn)">${num(V.ignoradas.length)}</span>`, 'ignoradas, sem duplicar')}</div>
     ${V.problemas.length ? `<div class="panel"><div class="head"><h2 style="margin:0">Linhas com problema</h2><button class="btn sm" id="impBaixa">Baixar linhas com problema (CSV)</button></div><div class="tw"><table><thead><tr><th>Linha</th><th>O que está errado</th></tr></thead><tbody>${V.problemas.slice(0, 30).map(p => `<tr style="background:var(--bad-soft)"><td>${p.n}</td><td><small>${esc(p.erros.join(' · '))}</small></td></tr>`).join('')}</tbody></table></div>${V.problemas.length > 30 ? `<span class="muted">Mostrando 30 de ${V.problemas.length}. Baixe o CSV para ver todas.</span>` : ''}</div>` : ''}
     <div class="panel"><div class="head"><div><h2 style="margin:0">3. Importar</h2><span class="muted">${esc(alvo.aviso)}</span></div>
-      <button class="btn pri" id="impGo"${bloqueado ? ' disabled' : ''}>Importar ${V.prontas.length} ${esc(alvo.nome.toLowerCase())}</button></div>
+      <button class="btn pri" id="impGo"${bloqueado ? ' disabled' : ''}>${V.prontas.length ? `Importar ${V.prontas.length} ${esc(alvo.nome.toLowerCase())}` : 'Vincular Leads existentes à campanha'}</button></div>
       ${V.bloqueio.length ? `<div class="pill bad" style="align-self:flex-start">Falta ligar: ${esc(V.bloqueio.join(', '))}</div>` : ''}
-      ${IMPST.res ? `<div class="panel" style="background:${IMPST.res.erros.length ? 'var(--warn-soft)' : 'var(--good-soft)'}"><b>${IMPST.res.ok} importado(s).</b> ${IMPST.res.erros.length ? IMPST.res.erros.length + ' falharam no banco:<ul style="margin:6px 0 0 18px">' + IMPST.res.erros.slice(0, 15).map(e => '<li>' + esc(e) + '</li>').join('') + '</ul>' : 'Nada falhou.'}</div>` : ''}</div>`;
+      ${IMPST.res ? `<div class="panel" style="background:${IMPST.res.erros.length ? 'var(--warn-soft)' : 'var(--good-soft)'}"><b>${IMPST.res.ok} importado(s).</b> ${IMPST.res.vinculadosExistentes ? `${IMPST.res.vinculadosExistentes} Lead(s) existente(s) vinculado(s) à campanha. ` : ''}${IMPST.res.jaNaCampanha ? `${IMPST.res.jaNaCampanha} já estavam nessa campanha. ` : ''}${IMPST.res.preservadosOutraCampanha ? `${IMPST.res.preservadosOutraCampanha} permaneceram em outra campanha. ` : ''}${IMPST.res.ambiguos ? `${IMPST.res.ambiguos} não foram vinculados porque e-mail/telefone apontaram para mais de um cadastro. ` : ''}${IMPST.res.erros.length ? IMPST.res.erros.length + ' falharam no banco:<ul style="margin:6px 0 0 18px">' + IMPST.res.erros.slice(0, 15).map(e => '<li>' + esc(e) + '</li>').join('') + '</ul>' : ''}</div>` : ''}</div>`;
+  const selCamp = $('#impCampanha'); if (selCamp) selCamp.onchange = () => { IMPST.campanhaVinculo = selCamp.value; const item = IMPQ.itens.find(i => i.id === IMPST.q); if (item) item.campanhaId = selCamp.value; impDesenha(); };
   el.querySelectorAll('[data-imap]').forEach(s => s.onchange = () => { IMPST.mapa[s.dataset.imap] = Number(s.value); impDesenha(); });
   el.querySelectorAll('[data-novocampo]').forEach(b => b.onclick = () => impNovoCampo(Number(b.dataset.novocampo)));
   if ($('#impBaixa')) $('#impBaixa').onclick = () => impBaixaProblemas(V);
@@ -7388,7 +7417,7 @@ async function impAvalia(it, forcar) {
 }
 async function impReavaliaFila() { for (const x of IMPQ.itens.filter(i => i.status === 'pendente')) await impAvalia(x, x.manual ? x.alvo : null); }
 async function impAbre(it) {
-  IMPST.alvo = it.alvo; IMPST.cab = it.cab; IMPST.linhas = it.linhas; IMPST.arquivo = it.nome; IMPST.res = null; IMPST.q = it.id;
+  IMPST.alvo = it.alvo; IMPST.cab = it.cab; IMPST.linhas = it.linhas; IMPST.arquivo = it.nome; IMPST.res = null; IMPST.q = it.id; IMPST.campanhaVinculo = it.campanhaId || '';
   await impCarregaRefs(); IMPST.mapa = impAutoMapa(impAlvoCompleto(it.alvo), it.cab);
   if ($('#impAlvo')) $('#impAlvo').value = it.alvo;
   impDesenha(); const r = $('#impRes'); if (r && r.scrollIntoView) r.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -7423,7 +7452,7 @@ function impFilaDesenha() {
 }
 async function impPosImporta() {
   const x = IMPQ.itens.find(i => i.id === IMPST.q); if (!x || !IMPST.res) return;
-  if (IMPST.res.ok > 0 || !IMPST.res.erros.length) { x.status = 'importado'; x.resumo = `${IMPST.res.ok} importado(s)${IMPST.res.erros.length ? ', ' + IMPST.res.erros.length + ' falharam' : ''}.`; }
+  if (IMPST.res.ok > 0 || IMPST.res.vinculadosExistentes || !IMPST.res.erros.length) { x.status = 'importado'; const camp = IMPST.listaCampanhas.find(c => c.id === x.campanhaId); x.resumo = `${IMPST.res.ok} importado(s)${IMPST.res.vinculadosExistentes ? ' · ' + IMPST.res.vinculadosExistentes + ' existente(s) vinculado(s)' : ''}${camp ? ' · campanha: ' + camp.nome : ''}${IMPST.res.erros.length ? ', ' + IMPST.res.erros.length + ' falharam' : ''}.`; }
   await impReavaliaFila(); impFilaDesenha();
 }
 async function vImportar(m) {
@@ -7442,7 +7471,7 @@ async function vImportar(m) {
     <div id="impRes" style="display:flex;flex-direction:column;gap:16px"></div>`;
   if (S.impVolta) { m.insertAdjacentHTML('afterbegin', dgImpVoltaHtml()); const vb = m.querySelector('#impVoltaDg'); if (vb) vb.onclick = () => { const v = S.impVolta; S.impVolta = null; S.ws = S.wsBase = v.ws; S.perm = null; S.permWs = null; if ($('#wsSel')) $('#wsSel').innerHTML = opts(S.workspaces, 'id', 'nome', v.ws); S.view = 'gro-diag'; S.dgSel = v.dgSel; (S.abas = S.abas || {}).dg = 'dados'; render(); }; } // v0.238
   const dica = () => { $('#impDica').textContent = 'Ordem sugerida: Produtos e Clientes e leads → Campanhas → Vendas. Campos esperados: ' + IMP_ALVOS[IMPST.alvo].campos.map(c => c.l + (c.req ? '*' : '')).join(', ') + '.'; }; dica();
-  $('#impAlvo').onchange = e => { IMPST.alvo = e.target.value; IMPST.cab = []; IMPST.linhas = []; IMPST.res = null; IMPST.q = null; dica(); impDesenha(); };
+  $('#impAlvo').onchange = e => { IMPST.alvo = e.target.value; IMPST.cab = []; IMPST.linhas = []; IMPST.res = null; IMPST.q = null; IMPST.campanhaVinculo = ''; dica(); impDesenha(); };
   $('#impLerTodos').onclick = () => act(async () => {
     const fs = [...($('#impMulti').files || [])]; if (!fs.length) throw new Error('Escolha um ou mais arquivos.');
     for (const f of fs) { const p = await impParseArquivo(f); if (!p) { toast(f.name + ': precisa de cabeçalho e ao menos uma linha. Ignorado.', true); continue; } const it = { id: ++IMPQ.seq, nome: f.name, cab: p.cab, linhas: p.linhas, status: 'pendente', ok: false, manual: false }; IMPQ.itens.push(it); await impAvalia(it); }
@@ -10629,6 +10658,16 @@ async function cdAbrir(campId, met) {
       ${cdLinha(R, 'Leads e vendas por dia', 'vendas costumam vir no fim do lançamento', [{ nome: 'Leads', cor: 'var(--accent)', vals: sLeads }, { nome: 'Vendas', cor: 'var(--risk)', vals: sVend }], fN)}</div>
     <section class="cd-sec"><h3>Por canal</h3>${cdTabela(cs, [['Leads', x => fN(x.leads), a => fN(cdS(a, 'leads'))], ['Qualificados', x => fN(x.qualificados), a => fN(cdS(a, 'qualificados'))], ['Clientes', x => fN(x.clientes), a => fN(cdS(a, 'clientes'))],
       ['Lead → venda', x => cdPct(cdDiv(x.clientes, x.leads)), a => cdPct(cdDiv(cdS(a, 'clientes'), cdS(a, 'leads')))], ['Qualificado → venda', x => cdPct(cdDiv(x.clientes, x.qualificados)), a => cdPct(cdDiv(cdS(a, 'clientes'), cdS(a, 'qualificados')))]], campId)}</section>`;
+  }
+  if (['vendas', 'receita', 'roas'].includes(met)) {
+    const conc = await q(sb.from('v_marketing_campanha').select('receita_bruta,reembolsos,valor_reembolsado,receita_apos_reembolsos,taxa_reembolso_valor,roas').eq('campanha_id', campId).single()).catch(() => null);
+    if (conc) corpo = `<section class="cd-sec"><h3>Conciliação de vendas e reembolsos</h3>
+      <div class="ml-sub">Total da campanha, por data da venda. Inclui histórico vinculado.</div>
+      <div class="cd-kpis">${cdK('Receita antes dos reembolsos', brl(conc.receita_bruta), '')}
+      ${cdK('Reembolsos', brl(conc.valor_reembolsado), num(conc.reembolsos) + ' venda(s)')}
+      ${cdK('Após reembolsos', brl(conc.receita_apos_reembolsos), 'antes de taxas e comissões')}
+      ${cdK('Taxa por valor', conc.taxa_reembolso_valor == null ? '—' : num(conc.taxa_reembolso_valor) + '%', '')}
+      ${cdK('ROAS da campanha', conc.roas == null ? '—' : num(conc.roas) + '×', 'regra de faturamento da campanha')}</div></section>` + corpo;
   }
   const outros = Object.entries(CD_ROT).filter(([k]) => k !== met).map(([k, l]) => `<button type="button" class="chip" data-cdm="${k}">${l}</button>`).join('');
   modal(CD_ROT[met] + ' · detalhe da campanha', `<div class="ml-sub" style="margin-top:-4px">${per}. Lead = pessoa que entrou na campanha (uma vez cada). Investimento: ${fonteInv}.</div>
@@ -15357,13 +15396,14 @@ async function cxChama(rota, body) {
 async function cxDados() {
   const w = S.ws;
   try {
-    const [cx, contas, ex, vinc, canais] = await Promise.all([
+    const [cx, contas, ex, vinc, canais, campanhas] = await Promise.all([
       q(sb.from('conexoes').select('*').eq('workspace_id', w)),
       q(sb.from('conexao_contas').select('*').eq('workspace_id', w).order('tipo')),
       q(sb.from('conexao_execucoes').select('*').eq('workspace_id', w).order('iniciado_em', { ascending: false }).limit(8)),
       q(sb.from('ads_externo_vinculos').select('*').eq('workspace_id', w).is('campanha_canal_id', null).eq('ignorar', false)),
-      q(sb.from('campanha_canais').select('id,utm_campaign,canal,campanhas(nome)').eq('workspace_id', w).limit(500)).catch(() => [])]);
-    return { cx, contas, ex, vinc, canais };
+      q(sb.from('campanha_canais').select('id,campanha_id,utm_campaign,canal,campanhas(nome)').eq('workspace_id', w).limit(500)).catch(() => []),
+      q(sb.from('campanhas').select('id,nome').eq('workspace_id', w).order('nome').limit(5000))]);
+    return { cx, contas, ex, vinc, canais, campanhas };
   } catch (e) { if (/conexoes|conexao_|schema cache|does not exist/i.test(e.message || '')) return null; throw e; }
 }
 function cxHtml(D) {
@@ -15380,9 +15420,10 @@ function cxHtml(D) {
   const canalNome = k => ((one(k.campanhas) || {}).nome || 'Campanha') + ' · ' + (k.canal || '') + (k.utm_campaign ? ' (' + k.utm_campaign + ')' : '');
   return `<div class="panel"><div class="head" style="margin:0 0 8px"><div><h2 style="margin:0">Conexões automáticas</h2><span class="muted">Entre com a conta da plataforma e escolha o que sincronizar. O acesso fica guardado no servidor e nunca aparece aqui. Os dados entram em Mídia paga, na Máquina de Conteúdo e em Vídeos e webinários.</span></div></div>
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr));gap:12px">${card('meta')}${card('google')}</div>
-    ${D.vinc.length ? `<h3 style="margin:16px 0 4px">Campanhas de anúncio sem canal (${D.vinc.length})</h3><span class="muted">O Growths liga sozinho quando o nome da campanha na plataforma (ou o utm_campaign do anúncio) é igual ao utm_campaign de um canal. Estas não bateram: escolha o canal ou ignore.</span>
-      <div class="tw"><table><thead><tr><th>Plataforma</th><th>Campanha na plataforma</th><th>Canal no Growths</th><th></th></tr></thead><tbody>${D.vinc.map(v => `<tr><td>${v.provedor === 'meta_ads' ? 'Meta' : 'Google Ads'}</td><td><b>${esc(v.campanha_nome || v.campanha_ext)}</b></td>
-        <td><select data-cxvinc="${esc(v.provedor + '|' + v.campanha_ext)}"><option value="">Escolha o canal…</option>${D.canais.map(k => `<option value="${k.id}">${esc(canalNome(k))}</option>`).join('')}</select></td><td><button class="btn sm" data-cxign="${esc(v.provedor + '|' + v.campanha_ext)}">Ignorar</button></td></tr>`).join('')}</tbody></table></div>` : ''}
+    ${D.vinc.length ? `<h3 style="margin:16px 0 4px">Campanhas de anúncio sem vínculo (${D.vinc.length})</h3><span class="muted">Escolha a campanha do Growths e o canal que receberá as métricas. Se necessário, crie um canal para a plataforma.</span>
+      <div class="tw"><table><thead><tr><th>Plataforma</th><th>Campanha na plataforma</th><th>Campanha no Growths</th><th>Canal</th><th></th></tr></thead><tbody>${D.vinc.map((v, i) => `<tr><td>${v.provedor === 'meta_ads' ? 'Meta' : 'Google Ads'}</td><td><b>${esc(v.campanha_nome || v.campanha_ext)}</b></td>
+        <td><select data-cxcamp="${i}"><option value="">Escolha a campanha…</option>${D.campanhas.map(c => `<option value="${c.id}">${esc(c.nome)}</option>`).join('')}</select></td>
+        <td><select data-cxcanal="${i}" disabled><option value="">Escolha a campanha primeiro</option></select></td><td><button class="btn pri sm" data-cxsalvar="${i}" disabled>Vincular</button> <button class="btn sm" data-cxign="${esc(v.provedor + '|' + v.campanha_ext)}">Ignorar</button></td></tr>`).join('')}</tbody></table></div>` : ''}
     ${D.ex.length ? `<h3 style="margin:16px 0 4px">Últimas sincronizações</h3><div class="tw"><table><thead><tr><th>Quando</th><th>Plataforma</th><th>Quem</th><th>Situação</th><th class="n">Registros</th><th>Detalhe</th></tr></thead><tbody>${D.ex.map(e => { const c = D.cx.find(x => x.id === e.conexao_id) || {};
       return `<tr><td>${dtt(e.iniciado_em)}</td><td>${esc((CX_PLAT[c.plataforma] || {}).nome || '—')}</td><td>${e.disparado_por === 'cron' ? 'Automático' : 'Manual'}</td><td><span class="pill ${{ ok: 'good', parcial: 'warn', erro: 'bad', rodando: 'info' }[e.status]}">${esc(e.status)}</span></td><td class="n">${num(e.registros)}</td>
         <td><small>${esc(e.erro || Object.entries(e.detalhe || {}).filter(([k]) => k !== 'periodo' && k !== 'avisos').map(([k, v]) => k + ': ' + v).join(' · '))}</small></td></tr>`; }).join('')}</tbody></table></div>` : ''}</div>`;
@@ -15401,7 +15442,28 @@ function cxLiga(m, D) {
   m.querySelectorAll('[data-cxdias]').forEach(i => i.onchange = () => act(async () => { await q(sb.from('conexoes').update({ dias_retroativos: Number(i.value) }).eq('id', i.dataset.cxdias)); }, 'Salvo'));
   const vinc = (chave, campos) => { const [prov, ext] = chave.split('|'); return act(async () => { await q(sb.from('ads_externo_vinculos').update(campos).eq('workspace_id', w).eq('provedor', prov).eq('campanha_ext', ext));
     const r = await q(sb.rpc('ads_externo_religar', { p_ws: w })); render(); return r; }, campos.ignorar ? 'Campanha ignorada' : 'Campanha ligada ao canal'); };
-  m.querySelectorAll('[data-cxvinc]').forEach(s => s.onchange = () => { if (s.value) vinc(s.dataset.cxvinc, { campanha_canal_id: s.value }); });
+  m.querySelectorAll('[data-cxcamp]').forEach(s => s.onchange = () => {
+    const i = s.dataset.cxcamp, v = D.vinc[Number(i)], canal = m.querySelector('[data-cxcanal="' + i + '"]'), salvar = m.querySelector('[data-cxsalvar="' + i + '"]');
+    const opcoes = D.canais.filter(k => k.campanha_id === s.value && k.canal === v.provedor);
+    canal.innerHTML = s.value ? '<option value="">Escolha o canal…</option>' + opcoes.map(k => `<option value="${k.id}">${esc(canalNome(k))}</option>`).join('') + '<option value="novo">Criar canal para esta plataforma</option>' : '<option value="">Escolha a campanha primeiro</option>';
+    canal.disabled = !s.value;
+    canal.value = opcoes.length === 1 ? opcoes[0].id : opcoes.length === 0 && s.value ? 'novo' : '';
+    salvar.disabled = !canal.value;
+    canal.onchange = () => { salvar.disabled = !canal.value; };
+  });
+  m.querySelectorAll('[data-cxsalvar]').forEach(b => b.onclick = () => act(async () => {
+    const i = b.dataset.cxsalvar, v = D.vinc[Number(i)], campanha = m.querySelector('[data-cxcamp="' + i + '"]').value, canal = m.querySelector('[data-cxcanal="' + i + '"]').value;
+    if (!campanha || !canal) throw new Error('Escolha a campanha e o canal.');
+    let id = canal;
+    if (canal === 'novo') {
+      const utm = v.provedor + '_' + v.campanha_ext;
+      const existente = await q(sb.from('campanha_canais').select('id,campanha_id').eq('workspace_id', w).eq('utm_campaign', utm).maybeSingle());
+      if (existente && existente.campanha_id !== campanha) throw new Error('Este identificador já pertence a outra campanha.');
+      id = existente ? existente.id : (await q(sb.from('campanha_canais').insert({ workspace_id: w, campanha_id: campanha, canal: v.provedor, utm_campaign: utm, tipo: 'pago' }).select('id').single())).id;
+    }
+    await q(sb.from('ads_externo_vinculos').update({ campanha_canal_id: id, ignorar: false }).eq('workspace_id', w).eq('provedor', v.provedor).eq('campanha_ext', v.campanha_ext));
+    await q(sb.rpc('ads_externo_religar', { p_ws: w })); render();
+  }, 'Campanha vinculada'));
   m.querySelectorAll('[data-cxign]').forEach(b => b.onclick = () => vinc(b.dataset.cxign, { ignorar: true }));
 }
 // volta do login da plataforma (?conexao=ok|erro): avisa e limpa o endereço
@@ -19381,21 +19443,24 @@ function hvMonta(A) {
 }
 async function modalHistoricoVendas() {
   const A = { plat: '', arquivo: '', cab: [], linhas: [], mapa: {}, stMap: {}, hash: '', conf: null };
+  const campanhasHistorico = await q(sb.from('campanhas').select('id,nome').eq('workspace_id', S.ws).order('nome'));
   const f = modal('Importar histórico de vendas', `<p class="muted" style="margin-top:0">As vendas de antes do Growths (o último ano ou os últimos 6 meses). Elas entram nas métricas e no planejamento anual, com a primeira compra e a recompra de cada cliente, mas <b>não geram financeiro, comissão nem automação</b>. Cada carga pode ser desfeita.</p>
     <div class="grid2"><label>De onde veio o arquivo<select name="plat"><option value="">— escolha —</option>${HV_PLAT.map(p => `<option>${p}</option>`).join('')}</select></label>
       <label class="hv-outra" hidden>Nome da plataforma<input name="outra" maxlength="60"></label>
       <label class="full">Arquivo (CSV ou Excel, do jeito que a plataforma exporta)<input type="file" name="arq" accept=".csv,.txt,.xlsx,.xls"></label></div>
+    <label>Campanha do Growth (opcional)<select name="campanha"><option value="">Sem vínculo</option>${campanhasHistorico.map(c => `<option value="${c.id}">${esc(c.nome)}</option>`).join('')}</select></label>
     <div id="hvDp"></div><div id="hvRes"></div>
     <label class="chk" id="hvCk" hidden><input type="checkbox" name="confirmo"> Conferi o resumo acima e quero importar.</label>`, async d => {
       if (!A.conf || !A.conf.ok) throw new Error('Clique em "Conferir" antes de importar.');
       if (!d.confirmo) throw new Error('Marque a confirmação para importar.');
-      const M = hvMonta(A), r = await q(sb.rpc('importar_historico_vendas', { p_ws: S.ws, p_plataforma: hvPlat(), p_arquivo: A.arquivo, p_hash: A.hash, p_linhas: M.linhas, p_simular: false }));
+      const M = hvMonta(A), r = await q(sb.rpc('importar_historico_campanha', { p_ws: S.ws, p_plataforma: hvPlat(), p_arquivo: A.arquivo, p_hash: A.hash, p_linhas: M.linhas, p_simular: false, p_campanha: f.campanha.value || null }));
       if (!r.ok) throw new Error((r.erros || ['Nada foi importado.']).join(' | '));
       toast(`Histórico importado: ${num(r.resumo.vendas)} venda(s), ${num(r.resumo.pessoas_novas)} pessoa(s) nova(s).`);
     }, 'Importar', true);
   const salvar = f.querySelector('.acts .pri'); salvar.disabled = true;
   const hvPlat = () => f.plat.value === 'Outra' ? f.outra.value.trim() : f.plat.value;
   const zera = () => { A.conf = null; $('#hvRes').innerHTML = ''; $('#hvCk').hidden = true; salvar.disabled = true; };
+  f.campanha.onchange = zera;
   const desenhaDp = () => {
     const ex = k => { const c = A.mapa[k]; return c != null && c >= 0 ? A.linhas.slice(0, 3).map(r => r[c]).filter(Boolean).map(x => esc(String(x).slice(0, 28))).join(' · ') : ''; };
     const stCol = A.mapa.status, vals = stCol != null && stCol >= 0 ? [...new Set(A.linhas.map(r => r[stCol]))].slice(0, 40) : [];
@@ -19437,6 +19502,60 @@ async function modalHistoricoVendas() {
     catch (e) { $('#hvDp').innerHTML = `<div class="panel" style="background:var(--bad-soft)">${esc(e.message || String(e))}</div>`; } };
 }
 /* painel na Central de importação: as cargas de histórico, com Desfazer */
+async function modalImportarReembolsos() {
+  const plataformas = await q(sb.from('plataformas_venda').select('nome').eq('workspace_id', S.ws).order('nome'));
+  const A = { cab: [], linhas: [], mapa: {}, conferido: null };
+  const f = modal('Importar reembolsos', `<p class="muted">Concilie reembolsos integrais pelo código da transação e pela plataforma. Vendas não encontradas ou com valor divergente serão separadas para revisão.</p>
+    <label>Plataforma<input name="plataforma" list="rebPlataformas" required placeholder="Nome usado na venda"></label>
+    <datalist id="rebPlataformas">${[...new Set([...HV_PLAT.filter(p => !['Outra', 'Planilha-modelo do Growths'].includes(p)), ...plataformas.map(p => p.nome)])].map(p => `<option value="${esc(p)}"></option>`).join('')}</datalist>
+    <label>Arquivo CSV ou Excel<input name="arquivo" type="file" accept=".csv,.txt,.xlsx,.xls" required></label>
+    <div id="rebMapa"></div><div id="rebResumo"></div>
+    <label class="chk" id="rebConfirma" hidden><input type="checkbox" name="confirmo"> Conferi e quero atualizar as vendas indicadas.</label>`, async (d) => {
+      if (!A.conferido || !d.confirmo) throw new Error('Confira o arquivo e confirme a atualização.');
+      const r = await q(sb.rpc('importar_reembolsos', { ...A.conferido, p_simular: false }));
+      toast(`${num(r.aplicados)} reembolso(s) registrado(s) · ${num(r.ignorados)} ignorado(s).`);
+    }, 'Confirmar reembolsos', true);
+  const salvar = f.querySelector('.acts .pri'), mapa = f.querySelector('#rebMapa'), resumo = f.querySelector('#rebResumo'), confirma = f.querySelector('#rebConfirma');
+  const limpar = () => { A.conferido = null; salvar.disabled = true; confirma.hidden = true; f.confirmo.checked = false; resumo.innerHTML = ''; };
+  limpar();
+  f.plataforma.oninput = limpar;
+  const campos = [['id_externo','Código da transação', /codigo|transacao|pedido|transaction|order|^id$/], ['data','Data do reembolso', /reembolso|refund|estorno|data/], ['valor','Valor reembolsado (opcional)', /valor|amount|value/]];
+  const desenhar = () => {
+    mapa.innerHTML = `<div class="grid2">${campos.map(([k, nome]) => `<label>${nome}<select data-rebmap="${k}"><option value="-1">— não informar —</option>${A.cab.map((c,i) => `<option value="${i}"${A.mapa[k] === i ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></label>`).join('')}</div>
+      <button type="button" class="btn pri" id="rebConferir">Conferir reembolsos</button>`;
+    f.querySelectorAll('[data-rebmap]').forEach(s => s.onchange = () => { A.mapa[s.dataset.rebmap] = Number(s.value); limpar(); });
+    f.querySelector('#rebConferir').onclick = () => act(async () => {
+      limpar();
+      if (!f.plataforma.value.trim() || !(A.mapa.id_externo >= 0) || !(A.mapa.data >= 0)) throw new Error('Informe a plataforma, o código e a data do reembolso.');
+      const indices = Object.values(A.mapa).filter(i => i >= 0);
+      if (new Set(indices).size !== indices.length) throw new Error('Selecione uma coluna diferente para cada campo.');
+      const linhas = A.linhas.map(row => {
+        const g = k => A.mapa[k] >= 0 ? String(row[A.mapa[k]] || '').trim() : '';
+        const d = impData(g('data')), v = g('valor');
+        return { id_externo: g('id_externo'), data: d ? d.d : '', valor: v ? (impNum(v) ?? -1) : null };
+      });
+      const pedido = { p_ws: S.ws, p_plataforma: f.plataforma.value.trim(), p_linhas: linhas };
+      const r = await q(sb.rpc('importar_reembolsos', { ...pedido, p_simular: true }));
+      A.conferido = r.ok ? pedido : null; salvar.disabled = !r.ok; confirma.hidden = !r.ok;
+      const erros = (r.linhas || []).filter(x => x.motivo);
+      resumo.innerHTML = `<div class="panel"><b>${num(r.aplicados)} para atualizar · ${num(r.ignorados)} ignorado(s)</b><p>Valor: ${brl(r.valor)}. Nenhuma alteração foi gravada nesta conferência.</p>
+        ${erros.slice(0,30).map(x => `<div class="muted">Linha ${x.linha} · ${esc(x.id_externo || 'sem código')} · ${esc(x.motivo)}</div>`).join('')}${erros.length > 30 ? '<p>Exibindo os primeiros 30 avisos.</p>' : ''}</div>`;
+    });
+  };
+  f.arquivo.onchange = () => act(async () => {
+    limpar(); mapa.innerHTML = ''; A.cab = []; A.linhas = [];
+    const arq = f.arquivo.files[0]; if (!arq) return;
+    let linhas;
+    if (/\.xlsx?$/i.test(arq.name)) { const X = await pcXlsx(), wb = X.read(await arq.arrayBuffer(), { type: 'array' }); linhas = X.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: '' }); }
+    else linhas = hvCsv(await arq.text());
+    linhas = linhas.filter(l => l.some(x => String(x).trim()));
+    if (linhas.length < 2 || linhas.length > 5001) throw new Error('O arquivo deve ter cabeçalho e até 5.000 linhas.');
+    A.cab = linhas[0].map(String); A.linhas = linhas.slice(1); A.mapa = {};
+    const usados = new Set();
+    campos.forEach(([k, , re]) => { const i = A.cab.findIndex((c,j) => !usados.has(j) && re.test(pcNorm(c))); A.mapa[k] = i; if (i >= 0) usados.add(i); });
+    desenhar();
+  });
+}
 async function hvPainel(m) {
   if (!(await temColuna('importacoes_historico', 'plataforma'))) { m.insertAdjacentHTML('afterbegin', '<div class="panel" style="border-left:4px solid var(--warn)"><b>Histórico de vendas:</b> <span class="muted">rode supabase/RODAR_v0.206_historico_vendas.sql no SQL Editor do Supabase.</span></div>'); return; }
   const L = await q(sb.from('importacoes_historico').select('*').eq('workspace_id', S.ws).order('criado_em', { ascending: false }).limit(30)).catch(() => []);
@@ -19447,6 +19566,17 @@ async function hvPainel(m) {
         <td>${x.desfeito_em ? '<span class="pill neutral">desfeita</span>' : '<span class="pill good">importada</span>'}</td><td>${x.desfeito_em ? '' : `<button class="btn sm" data-hvx="${x.id}">Desfazer</button>`}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty">Nenhuma carga de histórico ainda.</div>'}`;
   const hd = m.querySelector(':scope > .head'); if (hd) hd.after(d); else m.prepend(d);
   $('#hvNovo').onclick = () => modalHistoricoVendas();
+  const reb = document.createElement('button'); reb.className = 'btn'; reb.textContent = 'Importar reembolsos';
+  $('#hvNovo').before(reb); reb.onclick = () => act(modalImportarReembolsos);
+  d.querySelectorAll('[data-hvx]').forEach(b => {
+    const v = document.createElement('button'); v.className = 'btn sm'; v.textContent = 'Vincular campanha'; b.after(v);
+    v.onclick = () => act(async () => {
+      const campanhas = await q(sb.from('campanhas').select('id,nome').eq('workspace_id', S.ws).order('nome'));
+      modal('Vincular carga à campanha', `<p class="muted">Todas as vendas desta carga ainda sem campanha serão vinculadas à campanha escolhida.</p>
+        <label>Campanha<select name="campanha" required><option value="">Escolha…</option>${campanhas.map(c => `<option value="${c.id}">${esc(c.nome)}</option>`).join('')}</select></label>`,
+        async fd => { const n = await q(sb.rpc('vincular_lote_historico', { p_lote: b.dataset.hvx, p_campanha: fd.campanha })); toast(`${num(n)} venda(s) vinculada(s).`); }, 'Vincular');
+    });
+  });
   d.querySelectorAll('[data-hvx]').forEach(b => b.onclick = () => { const x = L.find(y => y.id === b.dataset.hvx);
     modal('Desfazer a carga', `<p>Apaga as ${num(x.vendas)} venda(s) do histórico desta carga (${esc(x.plataforma)}, ${esc(x.arquivo || '')}) e as ${num(x.pessoas_novas)} pessoa(s) que ela criou, se não ganharam outro uso depois (venda, contrato ou aluno no Growths).</p>`,
       async () => { const r = await q(sb.rpc('desfazer_importacao_historico', { p_lote: x.id })); toast(`Carga desfeita: ${num(r.vendas)} venda(s) e ${num(r.pessoas)} pessoa(s) apagadas${r.pessoas_mantidas ? ', ' + num(r.pessoas_mantidas) + ' mantida(s)' : ''}.`); }, 'Desfazer'); });
