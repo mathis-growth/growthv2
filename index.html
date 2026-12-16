@@ -2103,6 +2103,18 @@ async function mktComprasSemLead(body, A) {
   } catch (e) { el.innerHTML = `<h2>Compras sem lead identificado</h2><span class="muted">Não foi possível carregar este quadro: ${esc(e.message || String(e))}</span>`; }
 }
 
+async function mktProdutosResultado(container, campanha, ini = null, fim = null, ancora = null) {
+  const painel = document.createElement('section'); painel.className = 'panel';
+  const ref = ancora ? container.querySelector(ancora) : null;
+  if (ref) ref.before(painel); else container.prepend(painel);
+  painel.innerHTML = '<h2>Resultados por produto</h2><span class="muted">Calculando…</span>';
+  try {
+    const dados = await q(sb.rpc('marketing_resultado_por_produto', { p_ws: S.ws, p_campanha: campanha || null, p_ini: ini, p_fim: fim }));
+    if (!painel.isConnected) return;
+    painel.innerHTML = `<h2>Resultados por produto</h2><p class="muted">Vendas aprovadas pela data da venda e reembolsos pela data do reembolso${ini ? ' no período selecionado' : ''}. Valores em reais.</p>
+      ${(dados || []).length ? `<div class="tw"><table><thead><tr><th>Produto</th><th class="n">Vendas aprovadas</th><th class="n">Bruto aprovado</th><th class="n">Líquido informado</th><th class="n">Reembolsos</th><th class="n">Valor reembolsado</th><th class="n">Chargebacks</th><th class="n">Valor chargeback</th></tr></thead><tbody>${dados.map(p => `<tr><td>${esc(p.produto)}</td><td class="n">${num(p.vendas)}</td><td class="n">${brl(p.bruto)}</td><td class="n">${p.liquido == null ? '—' : brl(p.liquido)}${Number(p.com_liquido) < Number(p.vendas) ? `<br><small class="muted">${num(p.com_liquido)} de ${num(p.vendas)} informadas</small>` : ''}</td><td class="n">${num(p.reembolsos)}</td><td class="n">${brl(p.valor_reembolsado)}</td><td class="n">${num(p.chargebacks)}</td><td class="n">${brl(p.valor_chargeback)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Nenhum resultado por produto neste filtro.</p>'}`;
+  } catch (e) { painel.innerHTML = `<h2>Resultados por produto</h2><span class="muted">Não foi possível carregar: ${esc(e.message || String(e))}</span>`; }
+}
 async function vMktDash(m) {
   const w = S.ws, h = hoje(), A = S.mg = S.mg || { ini: diaMais(h, -89), fim: h, camp: '', funil: '', tab: 'visao', gran: 'campanha', cv: 'ret', sel: null };
   { const P0 = perGlobal(); A.ini = P0.ini; A.fim = P0.fim; } // v0.211: período padrão
@@ -2140,6 +2152,7 @@ async function vMktDash(m) {
     painel.innerHTML = `<div class="kpis">${kpi('Faturamento líquido recebido', Number(rec.informadas) ? brl(rec.recebido) : '—', `valor líquido informado nas vendas aprovadas · data da venda`)}${kpi('Vendas sem líquido informado', num(rec.sem_informacao), `${num(rec.informadas)} com valor informado`)}</div>`;
     body.prepend(painel);
   }).catch(e => console.warn('faturamento líquido recebido', e));
+  mktProdutosResultado(body, A.camp, A.ini, A.fim);
   mktComprasSemLead(body, A).catch(e => console.warn('compras sem lead', e));
   corpoCohorts($('#mgCoh'), C, A);
   mktContexto(body, A).catch(e => console.warn('contexto v0.155', e));
@@ -2207,6 +2220,7 @@ async function vMktDashCampanha(m, fixo) {
   ${fixo ? '' : `<div class="panel"><h2>Todas as campanhas</h2><div class="tw"><table><thead><tr><th>Campanha</th><th class="n">Investimento</th><th class="n">Leads</th><th class="n">CPL</th><th class="n">Vendas</th><th class="n">CAC</th><th class="n">Faturamento</th><th class="n">ROAS</th></tr></thead><tbody>
     ${camp.map(c => `<tr><td>${esc(c.nome)}</td><td class="n">${brl(c.investimento)}</td><td class="n">${num(c.leads)}</td><td class="n">${fB(c.cpl)}</td><td class="n">${num(c.vendas)}</td><td class="n">${fB(c.cac)}</td><td class="n">${brl(c.faturamento)}</td><td class="n">${c.roas ?? '—'}</td></tr>`).join('')}
   </tbody></table></div></div>`}`;
+  mktProdutosResultado(m, C.campanha_id, null, null, '.ml-grid');
   const rotC = dias.map(d => dd(d).slice(0, 5)), nomeK = CC ? esc(CC.utm_campaign || CC.canal) : 'todos os canais';
   const fKc = v => 'R$ ' + (v >= 1000 ? (v / 1000).toFixed(v >= 10000 ? 0 : 1).replace('.', ',') + 'k' : Math.round(v));
   const tabC = `<details><summary>Ver valores por dia</summary><div class="tw"><table><thead><tr><th>Dia</th><th class="n">Investimento</th><th class="n">Faturamento</th><th class="n">Custo por lead</th><th class="n">CAC</th></tr></thead><tbody>${dias.map((d, i) => `<tr><td>${dd(d)}</td><td class="n">${brl(serie[i].inv)}</td><td class="n">${brl(serie[i].rec)}</td><td class="n">${fB(serie[i].cpl)}</td><td class="n">${fB(serie[i].cac)}</td></tr>`).reverse().join('')}</tbody></table></div></details>`;
@@ -2405,6 +2419,8 @@ async function vTrafego(m) {
   m.querySelectorAll('tr[data-d]').forEach(r => r.onclick = () => { S.tDia = S.tDia === r.dataset.d ? '' : r.dataset.d; nav(); });
   if ($('#tTodo')) $('#tTodo').onclick = () => { S.tDia = ''; nav(); };
   $('#bImp').onclick = modalImportarTrafego;
+  $('#bImp').insertAdjacentHTML('afterend', '<button class="btn pri" id="bMetaRel">Importar relatório Meta</button>');
+  $('#bMetaRel').onclick = () => modalImportarMetaRelatorio().catch(e => toast(e.message || String(e), true));
   avisoImportado($('#impAviso'), de, ate, tot.custo).catch(() => {});
   midiaV126(m, todas, de, ate, cs, cp);
   { const rel = document.createElement('div'); rel.className = 'panel'; rel.id = 'mdRel'; const ref = [...m.querySelectorAll(':scope > .panel')].find(p => /Resumo diário/.test(p.textContent)); if (ref) ref.before(rel); else m.appendChild(rel); midiaRelatorio(rel, R, de, ate, cs, cp); }
@@ -7105,6 +7121,97 @@ function modalImportSegura(cfg) {
   };
 }
 const linhasCsvSemCabecalho = (txt, re) => csvLinhas(txt).filter(({ c }, i) => !(i === 0 && re.test(c[0])));
+function metaRelatorioLinhas(matriz, parseSerial) {
+  const norm = s => pcNorm(s).replace(/[^a-z0-9]+/g, ' ').trim();
+  const cab = (matriz[0] || []).map(norm);
+  const col = (...nomes) => cab.findIndex(x => nomes.includes(x));
+  const c = {
+    campanha: col('nome da campanha', 'campaign name'), conjunto: col('nome do conjunto de anuncios', 'ad set name'),
+    anuncio: col('nome do anuncio', 'ad name'), custo: col('valor gasto brl', 'amount spent brl', 'amount spent'),
+    impressoes: col('impressoes', 'impressions'), cliques: col('cliques no link', 'link clicks'),
+    pagina: col('visualizacoes da pagina de destino', 'landing page views'), alcance: col('alcance', 'reach'),
+    inicio: col('inicio dos relatorios', 'reporting starts', 'date start'), fim: col('encerramento dos relatorios', 'reporting ends', 'date stop')
+  };
+  for (const k of ['campanha','anuncio','custo','impressoes','cliques','inicio','fim'])
+    if (c[k] < 0) throw new Error('Coluna obrigatória ausente no relatório Meta: ' + k);
+  const data = v => {
+    if (typeof v === 'number' && parseSerial) { const d = parseSerial(v); if (d) return [d.y, String(d.m).padStart(2,'0'), String(d.d).padStart(2,'0')].join('-'); }
+    const s = String(v == null ? '' : v).trim(); return dataIso(s);
+  };
+  const numero = v => {
+    if (typeof v === 'number') return v;
+    let s = String(v == null ? '' : v).trim().replace(/R\$|\s/g,'');
+    if (!s || s === '—' || s === '-') return 0;
+    if (s.includes(',') && s.includes('.')) s = s.lastIndexOf(',') > s.lastIndexOf('.') ? s.replace(/\./g,'').replace(',','.') : s.replace(/,/g,'');
+    else if (s.includes(',')) s = s.replace(',','.');
+    return Number(s);
+  };
+  return matriz.slice(1).filter(r => String(r[c.campanha] || '').trim()).map((r, i) => {
+    const s = k => String(c[k] < 0 || r[c[k]] == null ? '' : r[c[k]]).trim();
+    const n = k => numero(c[k] < 0 ? 0 : r[c[k]]);
+    const l = { campanha:s('campanha'), conjunto:s('conjunto'), anuncio:s('anuncio'), inicio:data(r[c.inicio]), fim:data(r[c.fim]),
+      custo:n('custo'), impressoes:n('impressoes'), cliques:n('cliques'), pagina:n('pagina'), alcance:s('alcance') ? n('alcance') : null };
+    if (!l.anuncio || !/^\d{4}-\d{2}-\d{2}$/.test(l.inicio) || !/^\d{4}-\d{2}-\d{2}$/.test(l.fim) ||
+      [l.custo,l.impressoes,l.cliques,l.pagina,...(l.alcance == null ? [] : [l.alcance])].some(v => !Number.isFinite(v) || v < 0))
+      throw new Error('Linha ' + (i+2) + ': nome, data ou métrica inválida.');
+    return l;
+  });
+}
+async function modalImportarMetaRelatorio() {
+  const cc = (await q(sb.from('campanha_canais').select('id,canal,campanhas(nome)').eq('workspace_id', S.ws))).filter(c => c.canal === 'meta_ads');
+  if (!cc.length) { toast('Cadastre um canal Meta Ads na campanha antes de importar.', true); return; }
+  let linhas = [], nome = '', pronto = false;
+  const f = modal('Importar relatório Meta Ads', `
+    <p class="muted">Aceita o relatório do Gerenciador de Anúncios em Excel ou CSV. Escolha a campanha de destino e confira os totais.</p>
+    <label>Arquivo<input name="arq" type="file" accept=".xlsx,.xls,.csv,.txt"></label>
+    <label>Campanha Meta no arquivo<select name="fonte"><option value="">Selecione o arquivo</option></select></label>
+    <label>Campanha Growth · Meta Ads<select name="destino">${cc.map(c => `<option value="${esc(c.id)}">${esc((one(c.campanhas)||{}).nome || '')} · Meta Ads</option>`).join('')}</select></label>
+    <label>Motivo<select name="motivo">${IMP_MOTIVOS.map(([k,v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></label>
+    <label>Justificativa<textarea name="just" rows="2" placeholder="Descreva a origem do relatório"></textarea></label>
+    <label class="chk"><input type="checkbox" name="ratear"> Aceito distribuir uniformemente por dia os totais de períodos maiores que um dia. Os valores diários serão estimados.</label>
+    <button type="button" class="btn" id="metaConf">Conferir importação</button><div id="metaRes"></div>
+    <label class="chk" id="metaCk" style="display:none"><input type="checkbox" name="confirmo"> Conferi os totais e o destino.</label>`,
+    async d => {
+      if (!pronto || !d.confirmo) throw new Error('Confira e confirme a importação primeiro.');
+      const ls = d.fonte === '*' ? linhas : linhas.filter(l => l.campanha === d.fonte);
+      const hash = await hashTexto(JSON.stringify([d.destino,ls]));
+      const r = await q(sb.rpc('importar_meta_relatorio', {p_ws:S.ws,p_campanha_canal:d.destino,p_motivo:d.motivo,p_just:d.just,
+        p_arquivo:nome,p_hash:hash,p_linhas:ls,p_simular:false,p_ratear:!!d.ratear}));
+      if (!r.ok) throw new Error((r.erros || ['Falha na importação']).join(' | '));
+      toast('Relatório Meta importado · ' + brl(r.resumo.custo_total)); render();
+    }, 'Importar', true);
+  const limpar = () => { pronto = false; f.querySelector('#metaRes').innerHTML = ''; f.querySelector('#metaCk').style.display = 'none'; f.confirmo.checked = false; };
+  ['fonte','destino','motivo','just','ratear'].forEach(k => f[k].addEventListener('change', limpar));
+  f.arq.onchange = async () => {
+    limpar(); linhas = []; f.fonte.innerHTML = '<option value="">Carregando…</option>';
+    try {
+      const arq = f.arq.files[0]; if (!arq) throw new Error('Escolha um arquivo.');
+      if (arq.size > 10e6) throw new Error('Arquivo maior que 10 MB.');
+      let matriz, serial;
+      if (/\.xlsx?$/i.test(arq.name)) {
+        const X = await pcXlsx(), wb = X.read(await arq.arrayBuffer(), {type:'array'});
+        matriz = X.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], {header:1,raw:true,defval:''});
+        serial = v => X.SSF.parse_date_code(v);
+      } else matriz = pcCsv(await arq.text());
+      linhas = metaRelatorioLinhas(matriz.filter(r => r.some(v => String(v).trim())), serial); nome = arq.name.slice(0,120);
+      if (!linhas.length) throw new Error('Relatório sem dados.');
+      f.fonte.innerHTML = '<option value="*">Todas as campanhas do arquivo</option>' + [...new Set(linhas.map(l => l.campanha))].map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+    } catch (e) { f.fonte.innerHTML = '<option value="">Arquivo inválido</option>'; f.querySelector('#metaRes').textContent = e.message || String(e); }
+  };
+  f.querySelector('#metaConf').onclick = async () => {
+    limpar(); const out = f.querySelector('#metaRes');
+    try {
+      const ls = f.fonte.value === '*' ? linhas : linhas.filter(l => l.campanha === f.fonte.value);
+      if (!ls.length) throw new Error('Selecione uma campanha do relatório.');
+      const hash = await hashTexto(JSON.stringify([f.destino.value,ls]));
+      const r = await q(sb.rpc('importar_meta_relatorio', {p_ws:S.ws,p_campanha_canal:f.destino.value,p_motivo:f.motivo.value,p_just:f.just.value,
+        p_arquivo:nome,p_hash:hash,p_linhas:ls,p_simular:true,p_ratear:f.ratear.checked}));
+      if (!r.ok) throw new Error((r.erros || ['Falha na conferência']).join(' | '));
+      pronto = true; out.innerHTML = `<div class="panel"><b>Conferido · ${num(r.resumo.linhas)} linhas</b><br>${brl(r.resumo.custo_total)} · ${dd(r.resumo.periodo_ini)} a ${dd(r.resumo.periodo_fim)}${r.resumo.rateio_estimado ? '<br>Distribuição diária estimada.' : ''}</div>`;
+      f.querySelector('#metaCk').style.display = '';
+    } catch (e) { out.textContent = e.message || String(e); }
+  };
+}
 async function modalImportarTrafego() {
   const cc = await q(sb.from('campanha_canais').select('id,canal,campanhas(nome)').eq('workspace_id', S.ws));
   if (!cc.length) { toast('Crie uma campanha com canal antes (aba Mídia paga da campanha).', true); return; }
@@ -7160,10 +7267,10 @@ async function painelImportacoes(el, tipos) {
 }
 async function avisoImportado(el, ini, fim, custoTotal) {
   if (!el) return;
-  const m = await q(sb.from('metricas_anuncio_dia').select('custo').eq('workspace_id', S.ws).eq('origem', 'importacao').gte('data', ini).lte('data', fim).limit(40000));
+  const m = await q(sb.from('metricas_anuncio_dia').select('custo,disponibilidade').eq('workspace_id', S.ws).eq('origem', 'importacao').gte('data', ini).lte('data', fim).limit(40000));
   if (!m.length) { el.innerHTML = ''; return; }
   const c = sum(m, 'custo');
-  el.innerHTML = `<div class="panel" style="background:var(--warn-soft)"><b>Dados importados por planilha neste período:</b> ${brl(c)}${custoTotal > 0 ? ' (' + fP(div(c, custoTotal)) + ' do investimento mostrado)' : ''} em ${m.length} linha(s). O restante veio da integração. Veja o histórico no fim da página.</div>`;
+  el.innerHTML = `<div class="panel" style="background:var(--warn-soft)"><b>Dados importados por planilha neste período:</b> ${brl(c)}${custoTotal > 0 ? ' (' + fP(div(c, custoTotal)) + ' do investimento mostrado)' : ''} em ${m.length} linha(s). Veja o histórico no fim da página.${m.some(x => x.disponibilidade === 'parcial') ? '<br>Há valores diários estimados a partir de totais por período.' : ''}</div>`;
 }
 
 /* ================= CONFIGURAÇÕES > INTEGRAÇÕES ================= */
