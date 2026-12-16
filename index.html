@@ -2072,6 +2072,37 @@ function metaLuz(real, meta, op = {}) { const m = Number(meta), fr = op.frac == 
   const r = op.menor ? (Number(real) > 0 ? alvo / Number(real) : null) : Number(real) / alvo; if (r == null) return null;
   if (r >= 1.05 && !op.teto) return { k: 'acima', txt: op.menor ? 'Melhor que o planejado' : 'Acima do planejado' }; if (r >= .95) return { k: 'ok', txt: 'No planejado' }; return { k: 'ruim', txt: op.menor ? 'Pior que o planejado' : 'Abaixo do planejado' }; }
 const luzHtml = l => l ? `<span class="luz luz-${l.k}"><i></i>${esc(l.txt)}</span>` : '';
+async function mktComprasSemLead(body, A) {
+  const el = document.createElement('section'); el.className = 'panel'; el.id = 'mgSemLead';
+  const kpis = body.querySelector('.kpis'); if (kpis) kpis.after(el);
+  el.innerHTML = '<h2>Compras sem lead identificado</h2><span class="muted">Calculando compras aprovadas sem vínculo com um cadastro…</span>';
+  try {
+    const compras = await gcTodos(() => {
+      let qv = sb.from('vendas').select('id,data_venda,valor_bruto,campanha_id,canal_fechamento,utm_source,utm_medium,utm_campaign,comprador_email,comprador_telefone')
+        .eq('workspace_id', S.ws).eq('status', 'aprovada').is('pessoa_id', null)
+        .gte('data_venda', `${A.ini}T00:00:00-03:00`).lt('data_venda', `${diaMais(A.fim, 1)}T00:00:00-03:00`);
+      if (A.camp) qv = qv.eq('campanha_id', A.camp);
+      return qv.order('data_venda', { ascending: false }).order('id');
+    });
+    const total = compras.reduce((s, x) => s + Number(x.valor_bruto || 0), 0);
+    const semEmail = compras.filter(x => !String(x.comprador_email || '').trim()).length;
+    const semTelefone = compras.filter(x => !String(x.comprador_telefone || '').trim()).length;
+    const comEmailSemLead = compras.length - semEmail;
+    const grupos = new Map();
+    compras.forEach(v => {
+      const canal = String(v.canal_fechamento || v.utm_source || '').trim() || 'Sem canal informado';
+      const meio = String(v.utm_medium || '').trim() || '—', utm = String(v.utm_campaign || '').trim() || '—', key = [canal, meio, utm].join('\u0000');
+      const g = grupos.get(key) || { canal, meio, utm, n: 0, valor: 0 };
+      g.n++; g.valor += Number(v.valor_bruto || 0); grupos.set(key, g);
+    });
+    const linhas = [...grupos.values()].sort((a, b) => b.n - a.n || b.valor - a.valor);
+    el.innerHTML = `<h2>Compras sem lead identificado</h2>
+      <p class="muted">Vendas aprovadas no período selecionado que não estão ligadas a um cadastro. Este quadro as mantém separadas da análise por coorte de leads e detalha os dados de origem disponíveis.</p>
+      <div class="kpis">${kpi('Compras sem lead identificado', num(compras.length), 'vendas aprovadas sem vínculo')}${kpi('Faturamento sem vínculo', brl(total), 'valor bruto dessas compras')}${kpi('Com e-mail, sem lead', num(comEmailSemLead), 'há e-mail, mas não houve correspondência')}${kpi('Sem e-mail do comprador', num(semEmail), 'e-mail não veio no arquivo')}${kpi('Sem telefone do comprador', num(semTelefone), 'telefone não veio no arquivo')}</div>
+      ${linhas.length ? `<h3 style="margin:14px 0 6px">Origem informada nas vendas</h3><div class="tw"><table><thead><tr><th>Canal / UTM source</th><th>UTM medium</th><th>UTM campaign</th><th class="n">Compras</th><th class="n">Faturamento</th></tr></thead><tbody>${linhas.map(x => `<tr><td>${esc(x.canal)}</td><td>${esc(x.meio)}</td><td>${esc(x.utm)}</td><td class="n">${num(x.n)}</td><td class="n">${brl(x.valor)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">Nenhuma compra aprovada sem lead identificado neste período e filtro de campanha.</p>'}`;
+  } catch (e) { el.innerHTML = `<h2>Compras sem lead identificado</h2><span class="muted">Não foi possível carregar este quadro: ${esc(e.message || String(e))}</span>`; }
+}
+
 async function vMktDash(m) {
   const w = S.ws, h = hoje(), A = S.mg = S.mg || { ini: diaMais(h, -89), fim: h, camp: '', funil: '', tab: 'visao', gran: 'campanha', cv: 'ret', sel: null };
   { const P0 = perGlobal(); A.ini = P0.ini; A.fim = P0.fim; } // v0.211: período padrão
@@ -2103,6 +2134,7 @@ async function vMktDash(m) {
   const faseG = A.camp ? campFase(camps.find(x => x.id === A.camp), P.clientes) : null, tkt = Number(P.vendas) > 0 ? Number(P.faturamento_antes_churn ?? P.receita) / Number(P.vendas) : P.ltv;
   body.innerHTML = `${capHtml}${faseG ? campFaseHtml(faseG) : ''}<div class="kpis">${kpi('Leads', num(P.leads), faseG && faseG.antes ? '' : num(P.alunos) + ' viraram alunos')}${kpi('Investido', brl(P.custo || 0), 'anúncios do período; sem anúncio, os lançamentos')}${kpi('CPL', fB(cpl), 'investimento ÷ leads')}${faseG && faseG.antes ? '' : `${kpi('Clientes', num(P.clientes), fP(div(P.clientes, P.leads)) + ' dos leads')}${kpi('CAC', fB(P.cac), 'investimento em anúncios ÷ vendas')}${kpi('Faturamento', brl(P.faturamento ?? P.receita ?? 0), 'vendas, sem as de quem saiu')}${kpi('Receita líquida', brl(P.receita || 0), 'faturamento − taxas − comissões')}${kpi('ROAS', P.roas == null ? '—' : fX(P.roas), 'faturamento ÷ investimento')}${kpi('Ticket médio', fB(tkt), 'valor das vendas ÷ vendas')}${kpi('Churn', fP(P.churn), Number(P.alunos) > 0 ? num(P.saiu) + ' saíram de ' + num(P.alunos) + ' alunos · ' + num(P.ativos) + ' ativos' : 'alunos que saíram')}`}</div>
   ${graf}<div id="mgCoh" style="display:flex;flex-direction:column;gap:16px"></div>`;
+  mktComprasSemLead(body, A).catch(e => console.warn('compras sem lead', e));
   corpoCohorts($('#mgCoh'), C, A);
   mktContexto(body, A).catch(e => console.warn('contexto v0.155', e));
   mktV125(m, A);
@@ -7172,16 +7204,22 @@ const IMP_ALVOS = {
     { k: 'produto_id', l: 'Produto', t: 'ref', ref: 'produtos', al: ['produto', 'oferta'], info: 'O produto precisa existir (importe Produtos antes).' },
     { k: 'orcamento_total', l: 'Orçamento (R$)', t: 'number', al: ['orcamento', 'orçamento', 'investimento', 'budget', 'verba'] }, { k: 'meta_receita', l: 'Meta de faturamento (R$)', t: 'number', al: ['meta de faturamento', 'meta de receita', 'meta receita', 'meta', 'faturamento'] },
     { k: 'meta_leads', l: 'Meta de leads', t: 'int', al: ['meta de leads', 'meta leads'] }, { k: 'meta_vendas', l: 'Meta de vendas', t: 'int', al: ['meta de vendas', 'meta vendas'] }] },
-  vendas: { nome: 'Vendas', tabela: 'vendas', dedupe: 'id_externo', aviso: 'Cada venda aprovada já gera lançamento contábil e conta a receber. Importe Clientes e Produtos antes. Venda com o mesmo ID externo é ignorada.', campos: [
-    { k: 'pessoa_id', l: 'Cliente (e-mail ou nome)', req: 1, t: 'ref', ref: 'pessoas', al: ['cliente', 'email', 'e-mail', 'comprador', 'nome', 'aluno'], info: 'O cliente precisa existir (importe Clientes e leads antes).' },
+  vendas: { nome: 'Vendas', tabela: 'vendas', dedupe: 'id_externo', aviso: 'Cada venda aprovada gera lançamento contábil e conta a receber. O vínculo com lead é opcional; vendas sem vínculo ficam identificadas no Dashboard de marketing.', campos: [
+    { k: 'pessoa_id', l: 'Lead/cliente (e-mail ou nome)', t: 'ref', ref: 'pessoas', al: ['cliente', 'email', 'e-mail', 'comprador', 'nome', 'aluno'], info: 'Opcional. Se não houver correspondência, a venda entra sem lead vinculado.' },
+    { k: 'comprador_nome', l: 'Nome do comprador', t: 'text', al: ['nome', 'nome do comprador', 'comprador nome', 'nome do cliente'] },
+    { k: 'comprador_email', l: 'E-mail do comprador', t: 'email', al: ['email', 'e-mail', 'mail', 'email do comprador', 'e-mail do comprador'] },
+    { k: 'comprador_telefone', l: 'Telefone do comprador', t: 'phone', al: ['telefone', 'celular', 'whatsapp', 'fone', 'phone', 'tel', 'telefone do comprador'] },
     { k: 'produto_id', l: 'Produto', req: 1, t: 'ref', ref: 'produtos', al: ['produto', 'oferta', 'item'], info: 'O produto precisa existir (importe Produtos antes).' },
     { k: 'valor_bruto', l: 'Valor bruto (R$)', req: 1, t: 'number', al: ['valor', 'valor bruto', 'total', 'preco', 'valor pago', 'faturamento'] },
     { k: 'data_venda', l: 'Data da venda', t: 'datetime', al: ['data', 'data da venda', 'data de venda', 'data de compra', 'compra', 'pedido'], info: 'Sem data, usamos o dia da importação e os relatórios por período ficam errados.' },
     { k: 'forma_pagamento', l: 'Forma de pagamento', t: 'enum', opts: { pix: ['pix'], cartao_credito: ['cartao', 'cartão', 'cartao de credito', 'cartão de crédito', 'credito', 'crédito', 'credit card'], boleto: ['boleto'], outro: ['outro', 'outros', 'transferencia', 'dinheiro'] }, def: 'outro', al: ['forma de pagamento', 'pagamento', 'meio de pagamento', 'forma'], info: 'Se não vier, entra como "outro".' },
     { k: 'parcelas', l: 'Parcelas', t: 'int', al: ['parcelas', 'qtd parcelas', 'numero de parcelas'] },
     { k: 'status', l: 'Status', t: 'enum', opts: { aprovada: ['aprovada', 'aprovado', 'paga', 'pago', 'concluida', 'concluída', 'ok'], pendente: ['pendente', 'aguardando'], cancelada: ['cancelada', 'cancelado'], reembolsada: ['reembolsada', 'reembolsado', 'reembolso'], chargeback: ['chargeback'] }, def: 'aprovada', al: ['status', 'situacao', 'situação'], info: 'Se não vier, a venda entra como aprovada.' },
-    { k: 'campanha_id', l: 'Campanha', t: 'ref', ref: 'campanhas', al: ['campanha', 'utm_campaign'], info: 'Sem campanha, a venda conta como orgânica/direta.' },
+    { k: 'campanha_id', l: 'Campanha', t: 'ref', ref: 'campanhas', al: ['campanha', 'id campanha', 'nome da campanha'], info: 'Sem campanha, a venda conta como orgânica/direta.' },
     { k: 'oferta_id', l: 'Oferta (nome cadastrado)', t: 'ref', ref: 'ofertas', al: ['nome da oferta', 'oferta (nome)', 'codigo da oferta', 'código da oferta', 'offer', 'nome do plano', 'plano'], info: 'Opcional. O nome precisa ser igual ao da oferta cadastrada na campanha; é o que separa principal, order bump, upsell e downsell nos relatórios.' },
+    { k: 'utm_source', l: 'UTM source / origem', t: 'text', al: ['utm_source', 'utm source', 'origem', 'source', 'fonte'] },
+    { k: 'utm_medium', l: 'UTM medium / meio', t: 'text', al: ['utm_medium', 'utm medium', 'meio', 'medium'] },
+    { k: 'utm_campaign', l: 'UTM campaign', t: 'text', al: ['utm_campaign', 'utm campaign', 'campanha utm'] },
     { k: 'utm_content', l: 'Código do vendedor (sck)', t: 'text', al: ['sck', 'codigo sck', 'código sck', 'codigo do vendedor', 'código do vendedor', 'utm_content'], info: 'Liga a venda ao vendedor que tem esse código na campanha.' },
     { k: 'id_externo', l: 'ID da venda na plataforma', t: 'text', al: ['id', 'id externo', 'id da venda', 'transacao', 'transação', 'codigo da transacao', 'pedido id'], info: 'Serve para não duplicar a venda se você importar o mesmo arquivo de novo.' }] }
 };
@@ -7211,6 +7249,20 @@ function impConv(c, bruto, refs) {
   }
   return { v: s };
 }
+function impResolveVendaPessoa(linha, bruto, refs) {
+  const direto = (refs.pessoas || {})[pcNorm(bruto)];
+  if (direto) return { id: direto, por: 'email_ou_nome' };
+  const colFone = IMPST.mapa.comprador_telefone;
+  let brutoFone = colFone != null && colFone >= 0 ? linha[colFone] : '';
+  if (!String(brutoFone || '').trim()) {
+    const idx = IMPST.cab.findIndex(h => ['telefone', 'celular', 'whatsapp', 'fone', 'phone', 'tel', 'telefone do comprador'].includes(pcNorm(h)));
+    if (idx >= 0) brutoFone = linha[idx];
+  }
+  const fone = normFone(brutoFone || '');
+  if (!fone) return null;
+  const candidatas = (IMPST.pessoasExistentes || []).filter(p => normFone(p.telefone || '') === fone);
+  return candidatas.length === 1 ? { id: candidatas[0].id, por: 'telefone' } : null;
+}
 function impAutoMapa(alvo, cab) {
   const H = cab.map(pcNorm), usados = new Set(), mapa = {};
   const acha = c => { const nomes = [pcNorm(c.l), pcNorm(c.k), ...c.al.map(pcNorm)];
@@ -7226,12 +7278,24 @@ function impValida() {
   const alvo = impAlvoCompleto(IMPST.alvo), cab = IMPST.cab, L = IMPST.linhas, refs = IMPST.refs;
   const campos = alvo.campos.map(c => {
     const col = IMPST.mapa[c.k] != null && IMPST.mapa[c.k] >= 0 ? IMPST.mapa[c.k] : -1;
-    const r = { c, col, vazios: 0, invalidos: 0, exInv: null, exemplos: [] };
-    if (col >= 0) L.forEach((l, i) => { const x = impConv(c, l[col], refs); if (x.vazio) r.vazios++; else { if (r.exemplos.length < 3) r.exemplos.push(String(l[col])); if (x.erro) { r.invalidos++; if (!r.exInv) r.exInv = `linha ${i + 2}: "${String(l[col]).slice(0, 40)}" (${x.erro})`; } } });
+    const r = { c, col, vazios: 0, invalidos: 0, fallbackTelefone: 0, exInv: null, exemplos: [] };
+    if (col >= 0) L.forEach((l, i) => { const x = impConv(c, l[col], refs); if (x.vazio) {
+      const pessoa = IMPST.alvo === 'vendas' && c.k === 'pessoa_id' ? impResolveVendaPessoa(l, '', refs) : null;
+      if (pessoa && pessoa.por === 'telefone') r.fallbackTelefone++; else r.vazios++;
+    } else { if (r.exemplos.length < 3) r.exemplos.push(String(l[col])); if (x.erro) {
+      const pessoa = IMPST.alvo === 'vendas' && c.k === 'pessoa_id' ? impResolveVendaPessoa(l, l[col], refs) : null;
+      if (pessoa && pessoa.por === 'telefone') r.fallbackTelefone++;
+      else { r.invalidos++; if (!r.exInv) r.exInv = `linha ${i + 2}: "${String(l[col]).slice(0, 40)}" (${x.erro})`; }
+    } } });
     if (col < 0) { r.st = c.req ? 'vermelho' : 'amarelo'; r.msg = c.req ? `Campo obrigatório que não veio no arquivo. Escolha a coluna correspondente ou peça ao cliente para incluir "${c.l}" na planilha.${c.info ? ' ' + c.info : ''}` : `Não veio no arquivo; fica em branco.${c.def ? ' Vamos usar o padrão "' + c.def + '".' : ''}${c.info ? ' ' + c.info : ''}`; }
     else if (c.req && (r.vazios || r.invalidos)) { r.st = 'vermelho'; r.msg = `${r.vazios ? r.vazios + ' linha(s) sem valor' : ''}${r.vazios && r.invalidos ? ' e ' : ''}${r.invalidos ? r.invalidos + ' com valor inválido' : ''} em campo obrigatório. ${r.exInv ? 'Ex.: ' + r.exInv + '. ' : ''}Essas linhas não serão importadas.`; }
     else if (r.invalidos) { r.st = 'amarelo'; r.msg = `${r.invalidos} valor(es) não reconhecido(s) (${r.exInv}); ficam em branco, a linha é importada.`; }
     else { r.st = 'verde'; r.msg = r.vazios ? `Ok. ${r.vazios} linha(s) sem valor (campo opcional).` : 'Tudo certo.'; }
+    if (IMPST.alvo === 'vendas' && c.k === 'pessoa_id' && (r.invalidos || r.vazios || col < 0 || r.fallbackTelefone)) {
+      const semVinculo = col < 0 ? L.length : r.invalidos + r.vazios;
+      r.st = 'amarelo';
+      r.msg = `${r.fallbackTelefone ? `${r.fallbackTelefone} venda(s) vinculadas por telefone único. ` : ''}${semVinculo ? `${semVinculo} venda(s) sem lead identificado; serão importadas sem vínculo. ` : ''}Nome, e-mail e telefone do comprador serão preservados quando disponíveis.`;
+    }
     return r;
   });
   const usadas = new Set(Object.values(IMPST.mapa).filter(i => i != null && i >= 0));
@@ -7241,7 +7305,30 @@ function impValida() {
   L.forEach((l, i) => {
     const o = {}, erros = [];
     alvo.campos.forEach(c => { const col = IMPST.mapa[c.k]; if (col == null || col < 0) { if (c.def != null) o[c.k] = c.def; if (c.req) erros.push(`${c.l}: coluna não mapeada`); return; }
-      const x = impConv(c, l[col], refs); if (x.vazio) { if (c.req) erros.push(`${c.l}: vazio`); else if (c.def != null) o[c.k] = c.def; } else if (x.erro) { if (c.req) erros.push(`${c.l}: ${x.erro}`); else if (c.def != null) o[c.k] = c.def; } else o[c.k] = x.v; });
+      const x = impConv(c, l[col], refs); if (x.vazio) {
+        const pessoa = IMPST.alvo === 'vendas' && c.k === 'pessoa_id' ? impResolveVendaPessoa(l, '', refs) : null;
+        if (pessoa) o[c.k] = pessoa.id; else if (c.req) erros.push(`${c.l}: vazio`); else if (c.def != null) o[c.k] = c.def;
+      } else if (x.erro) {
+        const pessoa = IMPST.alvo === 'vendas' && c.k === 'pessoa_id' ? impResolveVendaPessoa(l, l[col], refs) : null;
+        if (pessoa) o[c.k] = pessoa.id; else if (c.req) erros.push(`${c.l}: ${x.erro}`); else if (c.def != null) o[c.k] = c.def;
+      } else o[c.k] = x.v; });
+    if (IMPST.alvo === 'vendas') {
+      const valorDaColuna = (chave, aliases) => {
+        const mapeada = IMPST.mapa[chave];
+        if (mapeada != null && mapeada >= 0 && String(l[mapeada] || '').trim()) return String(l[mapeada]).trim();
+        const idx = IMPST.cab.findIndex(h => aliases.includes(pcNorm(h)));
+        return idx >= 0 ? String(l[idx] || '').trim() : '';
+      };
+      const rawRef = valorDaColuna('pessoa_id', []);
+      const email = valorDaColuna('comprador_email', ['email', 'e-mail', 'mail', 'email do comprador', 'e-mail do comprador']);
+      const telefone = valorDaColuna('comprador_telefone', ['telefone', 'celular', 'whatsapp', 'fone', 'phone', 'tel', 'telefone do comprador']);
+      const nome = valorDaColuna('comprador_nome', ['nome', 'nome do comprador', 'comprador nome', 'nome do cliente']);
+      const emailBruto = email || (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawRef) ? rawRef : '');
+      if (!o.comprador_email && emailBruto) o.comprador_email = String(emailBruto).trim().toLowerCase();
+      if (!o.comprador_telefone && telefone) { const x = impConv({ t: 'phone' }, telefone); if (x.v) o.comprador_telefone = x.v; }
+      if (!o.comprador_nome && nome) o.comprador_nome = nome;
+      if (!o.comprador_nome && rawRef && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawRef)) o.comprador_nome = rawRef;
+    }
     if (erros.length) { problemas.push({ n: i + 2, erros, linha: l }); return; }
     const dk = o[alvo.dedupe] != null ? pcNorm(o[alvo.dedupe]) : null;
     if (dk && (IMPST.existentes.has(dk) || vistos.has(dk))) { ignoradas.push({ n: i + 2, motivo: vistos.has(dk) ? 'repetida no arquivo' : 'já existe no Growths', linha: l, o }); return; }
