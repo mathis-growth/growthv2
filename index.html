@@ -3716,12 +3716,13 @@ async function vCampanha(m) {
   const secaoAtual = CAMP_SECOES.find(([, , abas]) => abas.includes(T))?.[0] || 'resultados';
   m.innerHTML = `<div class="head"><div><button class="btn sm" id="cVoltar">← Todas as campanhas</button><h1 style="margin-top:8px">${esc(c.nome)}</h1>
     <span class="muted">${pillModelo(c)} ${pillCamp(c)} · ${periodoCamp(c)} · estratégia: ${f ? esc(f.nome) + ' (' + esc(f.tipo) + ')' : '—'}${p ? ' · produto: ' + esc(p.nome) : ''}</span></div>
-    <div class="acts"><label style="flex-direction:row;align-items:center;gap:6px">Status<select id="cSt">${Object.entries(CAMP_ST).map(([k, v]) => `<option value="${k}"${c.status === k ? ' selected' : ''}>${v[1]}</option>`).join('')}</select></label><button class="btn" id="cPj">Projeto${pjs.length ? ' (' + pjs.length + ')' : ''}</button><button class="btn" id="cMidia" title="Abre a Mídia paga filtrada nesta campanha, no período dela">Ver na Mídia paga</button><button class="btn" id="cEd">Editar campanha</button><button class="btn${c.status === 'rascunho' ? '' : ' pri'}" id="cFechar">${c.modelo === 'perpetuo' ? 'Fechar o ciclo' : 'Fechar a campanha'}</button></div></div>
+    <div class="acts"><label style="flex-direction:row;align-items:center;gap:6px">Status<select id="cSt">${Object.entries(CAMP_ST).map(([k, v]) => `<option value="${k}"${c.status === k ? ' selected' : ''}>${v[1]}</option>`).join('')}</select></label><button class="btn" id="cPj">Projeto${pjs.length ? ' (' + pjs.length + ')' : ''}</button><button class="btn" id="cMidia" title="Abre a Mídia paga filtrada nesta campanha, no período dela">Ver na Mídia paga</button><button class="btn pri" id="cImpMeta">Importar Meta Ads</button><button class="btn" id="cEd">Editar campanha</button><button class="btn${c.status === 'rascunho' ? '' : ' pri'}" id="cFechar">${c.modelo === 'perpetuo' ? 'Fechar o ciclo' : 'Fechar a campanha'}</button></div></div>
     ${T === 'visao' ? '' : `<nav class="tabs camp-secoes" aria-label="Áreas da campanha">${CAMP_SECOES.map(([k, l, abas]) => `<button type="button" data-camp-secao="${k}" class="${secaoAtual === k ? 'on' : ''}" aria-current="${secaoAtual === k ? 'page' : 'false'}">${l}</button>`).join('')}</nav><nav class="tabs camp-abas" aria-label="Abas de ${CAMP_SECOES.find(x => x[0] === secaoAtual)?.[1] || 'campanha'}">${TABS.filter(([k]) => CAMP_SECOES.find(x => x[0] === secaoAtual)?.[2].includes(k)).map(([k, l]) => `<button type="button" data-t="${k}" class="${T === k ? 'on' : ''}" aria-current="${T === k ? 'page' : 'false'}">${l}</button>`).join('')}</nav>`}<div id="cBody" style="display:flex;flex-direction:column;gap:16px"></div>`;
   $('#cVoltar').onclick = () => { S.campSel = null; render(); };
   campRascunho(m, c, pjs.length);
   $('#cEd').onclick = () => formCampanha(c);
   $('#cMidia').onclick = () => irMidiaCampanha(c);
+  $('#cImpMeta').onclick = () => modalImportarMetaRelatorio(c.id).catch(e => toast(e.message || String(e), true));
   $('#cFechar').onclick = () => fecharCampanha(c, r);
   $('#cPj').onclick = () => modalProjetoCampanha(c);
   $('#cSt').onchange = e => act(async () => { await q(sb.from('campanhas').update({ status: e.target.value }).eq('id', id)); render(); }, 'Status atualizado');
@@ -7157,13 +7158,23 @@ function metaRelatorioLinhas(matriz, parseSerial) {
     return l;
   });
 }
-async function modalImportarMetaRelatorio() {
-  const cc = (await q(sb.from('campanha_canais').select('id,canal,campanhas(nome)').eq('workspace_id', S.ws))).filter(c => c.canal === 'meta_ads');
-  if (!cc.length) { toast('Cadastre um canal Meta Ads na campanha antes de importar.', true); return; }
+async function modalImportarMetaRelatorio(campanhaId = '', arquivoInicial = null) {
+  const cc = (await q(sb.from('campanha_canais').select('id,canal,campanha_id,campanhas(nome)').eq('workspace_id', S.ws))).filter(c => c.canal === 'meta_ads' && (!campanhaId || c.campanha_id === campanhaId));
+  if (!cc.length) {
+    if (!campanhaId) { toast('Abra a campanha desejada e clique em Importar Meta Ads para cadastrar o canal.', true); return; }
+    modal('Cadastrar canal Meta Ads', `<p>Esta campanha precisa de um canal Meta Ads para receber o relatório.</p><label>utm_campaign<input name="utm" required value="meta_${esc(campanhaId.slice(0,8))}"></label>`,
+      async d => {
+        if (!d.utm.trim()) throw new Error('Informe um código único para o canal.');
+        await q(sb.from('campanha_canais').insert({workspace_id:S.ws,campanha_id:campanhaId,canal:'meta_ads',tipo:'pago',utm_campaign:d.utm.trim()}));
+        toast('Canal Meta Ads cadastrado.');
+        setTimeout(() => modalImportarMetaRelatorio(campanhaId, arquivoInicial).catch(e => toast(e.message || String(e), true)), 200);
+      }, 'Cadastrar e continuar');
+    return;
+  }
   let linhas = [], nome = '', pronto = false;
   const f = modal('Importar relatório Meta Ads', `
     <p class="muted">Aceita o relatório do Gerenciador de Anúncios em Excel ou CSV. Escolha a campanha de destino e confira os totais.</p>
-    <label>Arquivo<input name="arq" type="file" accept=".xlsx,.xls,.csv,.txt"></label>
+    <label>Arquivo<input name="arq" type="file" accept=".xlsx,.xls,.csv,.txt"></label>${arquivoInicial ? `<small class="muted">Arquivo recebido · ${esc(arquivoInicial.name)}</small>` : ''}
     <label>Campanha Meta no arquivo<select name="fonte"><option value="">Selecione o arquivo</option></select></label>
     <label>Campanha Growth · Meta Ads<select name="destino">${cc.map(c => `<option value="${esc(c.id)}">${esc((one(c.campanhas)||{}).nome || '')} · Meta Ads</option>`).join('')}</select></label>
     <label>Motivo<select name="motivo">${IMP_MOTIVOS.map(([k,v]) => `<option value="${k}">${esc(v)}</option>`).join('')}</select></label>
@@ -7182,10 +7193,10 @@ async function modalImportarMetaRelatorio() {
     }, 'Importar', true);
   const limpar = () => { pronto = false; f.querySelector('#metaRes').innerHTML = ''; f.querySelector('#metaCk').style.display = 'none'; f.confirmo.checked = false; };
   ['fonte','destino','motivo','just','ratear'].forEach(k => f[k].addEventListener('change', limpar));
-  f.arq.onchange = async () => {
+  const lerArquivo = async arq => {
     limpar(); linhas = []; f.fonte.innerHTML = '<option value="">Carregando…</option>';
     try {
-      const arq = f.arq.files[0]; if (!arq) throw new Error('Escolha um arquivo.');
+      if (!arq) throw new Error('Escolha um arquivo.');
       if (arq.size > 10e6) throw new Error('Arquivo maior que 10 MB.');
       let matriz, serial;
       if (/\.xlsx?$/i.test(arq.name)) {
@@ -7198,6 +7209,8 @@ async function modalImportarMetaRelatorio() {
       f.fonte.innerHTML = '<option value="*">Todas as campanhas do arquivo</option>' + [...new Set(linhas.map(l => l.campanha))].map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
     } catch (e) { f.fonte.innerHTML = '<option value="">Arquivo inválido</option>'; f.querySelector('#metaRes').textContent = e.message || String(e); }
   };
+  f.arq.onchange = () => lerArquivo(f.arq.files[0]);
+  if (arquivoInicial) await lerArquivo(arquivoInicial);
   f.querySelector('#metaConf').onclick = async () => {
     limpar(); const out = f.querySelector('#metaRes');
     try {
@@ -7817,7 +7830,7 @@ async function vImportar(m) {
       <div class="acts"><input type="file" id="impMulti" accept=".csv,.txt,.xlsx,.xls" multiple><button class="btn pri" id="impLerTodos">Identificar os arquivos</button></div></div>
     <div id="impFila" style="display:flex;flex-direction:column;gap:16px"></div>
     <div class="panel"><h2 style="margin:0">Ou importe um arquivo só, escolhendo o tipo</h2>
-      <div class="grid3"><label>Tipo de dado<select id="impAlvo">${Object.entries(IMP_ALVOS).map(([k, v]) => `<option value="${k}"${IMPST.alvo === k ? ' selected' : ''}>${v.nome}</option>`).join('')}</select></label>
+      <div class="grid3"><label>Tipo de dado<select id="impAlvo">${Object.entries(IMP_ALVOS).map(([k, v]) => `<option value="${k}"${IMPST.alvo === k ? ' selected' : ''}>${v.nome}</option>`).join('')}<option value="meta_relatorio">Meta Ads · gastos e anúncios</option></select></label>
         <label>Arquivo (.csv, .xlsx)<input type="file" id="impArq" accept=".csv,.txt,.xlsx,.xls"></label>
         <label>Ou cole aqui (com o cabeçalho)<textarea id="impTxt" rows="2" placeholder="nome;email;telefone&#10;Ana;ana@x.com;11999990000"></textarea></label></div>
       <div id="impCampanhaBox"><label style="max-width:520px">Campanha para vincular Leads (opcional)<select id="impCampanhaInicio"><option value="">Sem campanha</option>${IMPQ.campanhas.map(c => `<option value="${c.id}"${IMPST.campanhaVinculo === c.id ? ' selected' : ''}>${esc(c.nome)}</option>`).join('')}${IMPQ.campanhas.length ? '' : '<option disabled>Nenhuma campanha encontrada neste cliente</option>'}</select></label>
@@ -7826,9 +7839,17 @@ async function vImportar(m) {
       <span class="muted" id="impDica"></span></div>
     <div id="impRes" style="display:flex;flex-direction:column;gap:16px"></div>`;
   if (S.impVolta) { m.insertAdjacentHTML('afterbegin', dgImpVoltaHtml()); const vb = m.querySelector('#impVoltaDg'); if (vb) vb.onclick = () => { const v = S.impVolta; S.impVolta = null; S.ws = S.wsBase = v.ws; S.perm = null; S.permWs = null; if ($('#wsSel')) $('#wsSel').innerHTML = opts(S.workspaces, 'id', 'nome', v.ws); S.view = 'gro-diag'; S.dgSel = v.dgSel; (S.abas = S.abas || {}).dg = 'dados'; render(); }; } // v0.238
-  const dica = () => { $('#impDica').textContent = 'Ordem sugerida: Produtos e Clientes e leads → Campanhas → Vendas. Campos esperados: ' + IMP_ALVOS[IMPST.alvo].campos.map(c => c.l + (c.req ? '*' : '')).join(', ') + '.'; }; dica();
+  const dica = () => {
+    const meta = $('#impAlvo').value === 'meta_relatorio';
+    $('#impMod').style.display = meta ? 'none' : '';
+    $('#impDica').textContent = meta ? 'Relatório do Gerenciador de Anúncios Meta em Excel ou CSV. Selecione o arquivo e clique em Ler e conferir para vincular à campanha Growth.' : 'Ordem sugerida: Produtos e Clientes e leads → Campanhas → Vendas. Campos esperados: ' + IMP_ALVOS[IMPST.alvo].campos.map(c => c.l + (c.req ? '*' : '')).join(', ') + '.';
+  }; dica();
   $('#impCampanhaInicio').onchange = e => { IMPST.campanhaVinculo = e.target.value; if (IMPST.q) { const it = IMPQ.itens.find(x => x.id === IMPST.q); if (it) it.campanhaId = e.target.value; } };
-  $('#impAlvo').onchange = e => { IMPST.alvo = e.target.value; IMPST.cab = []; IMPST.linhas = []; IMPST.res = null; IMPST.q = null; $('#impCampanhaBox').hidden = !['pessoas', 'vendas'].includes(e.target.value); dica(); impDesenha(); };
+  $('#impAlvo').onchange = e => {
+    if (e.target.value !== 'meta_relatorio') IMPST.alvo = e.target.value;
+    IMPST.cab = []; IMPST.linhas = []; IMPST.res = null; IMPST.q = null;
+    $('#impCampanhaBox').hidden = !['pessoas', 'vendas'].includes(e.target.value); dica(); impDesenha();
+  };
   $('#impCampanhaBox').hidden = !['pessoas', 'vendas'].includes(IMPST.alvo);
   $('#impLerTodos').onclick = () => act(async () => {
     const fs = [...($('#impMulti').files || [])]; if (!fs.length) throw new Error('Escolha um ou mais arquivos.');
@@ -7837,7 +7858,15 @@ async function vImportar(m) {
   });
   impFilaDesenha();
   $('#impMod').onclick = impModelo;
-  $('#impLer').onclick = () => act(async () => { const f = $('#impArq').files[0], t = $('#impTxt').value; if (!f && !t.trim()) throw new Error('Escolha um arquivo ou cole os dados.'); await impLerArquivo(f, t); impDesenha(); });
+  $('#impLer').onclick = () => act(async () => {
+    const f = $('#impArq').files[0], t = $('#impTxt').value;
+    if ($('#impAlvo').value === 'meta_relatorio') {
+      if (!f) throw new Error('Selecione o relatório Meta em Excel ou CSV.');
+      await modalImportarMetaRelatorio('', f); return;
+    }
+    if (!f && !t.trim()) throw new Error('Escolha um arquivo ou cole os dados.');
+    await impLerArquivo(f, t); impDesenha();
+  });
   impDesenha();
 }
 
