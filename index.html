@@ -1428,13 +1428,20 @@ details.gc-det>summary .muted{font-weight:400;font-size:12.5px}
   </aside>
   <div class="mainw"><div class="topou" id="topoU"><div class="ola" id="olaTxt"></div><div class="tou-m"><button type="button" class="tou-av" id="fotoBtn" aria-haspopup="true" aria-expanded="false" aria-controls="fotoMenu" aria-label="Sua conta"></button>
     <div class="tou-p" id="fotoMenu" hidden><div class="tou-q"><b id="whoNome"></b><span class="muted" id="who"></span></div><label class="btn sm tou-f" for="fotoArq">Trocar foto<input type="file" id="fotoArq" accept="image/jpeg,image/png,image/webp"></label><button class="btn sm" type="button" id="fotoTira">Tirar foto</button><button class="btn sm" type="button" id="sair">Sair</button></div></div></div><main class="main" id="main"></main></div>
-  <button type="button" id="pergunteFab" class="pergunte-fab" onclick="pergunteFabAtiva()" aria-label="Falar uma pergunta ao Growth" title="Falar uma pergunta ao Growth"><svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3m-4 0h8"/></svg><span>Pergunte ao Growth</span></button>
+   <div id="pergunteFabArea" class="pergunte-fab-area minimizado">
+     <button type="button" id="pergunteFabToggle" class="pergunte-fab-toggle" onclick="pergunteFabAlterna()" aria-label="Expandir botão Pergunte ao Growth" title="Expandir">↗</button>
+     <button type="button" id="pergunteFab" class="pergunte-fab" onclick="pergunteFabAtiva()" aria-label="Falar uma pergunta ao Growth" title="Falar uma pergunta ao Growth"><svg viewBox="0 0 24 24" width="23" height="23" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3m-4 0h8"/></svg><span>Pergunte ao Growth</span></button>
+   </div>
 </div>
 
 <div id="modalRoot"></div><div id="modalRoot2"></div>
 <div id="toast" class="hide" role="status"></div>
 <style id="pergunte-fab-style">
-.pergunte-fab{position:fixed;right:22px;bottom:22px;z-index:9000;display:flex;align-items:center;gap:9px;min-height:50px;padding:0 17px;border:0;border-radius:999px;background:var(--accent,#2563eb);color:#fff;box-shadow:0 8px 26px rgba(15,23,42,.28);font:600 14px/1.2 Inter,system-ui,sans-serif;cursor:pointer;transition:transform .16s ease,box-shadow .16s ease}.pergunte-fab:hover{transform:translateY(-2px);box-shadow:0 11px 30px rgba(15,23,42,.34)}.pergunte-fab[hidden]{display:none}.pergunte-fab.ouvindo{background:#c62828;animation:pergunte-pulso 1.5s infinite}.pergunte-fab svg{flex:none}.pergunte-voz-linha{display:flex;align-items:stretch;gap:8px}.pergunte-voz-linha textarea{flex:1;min-width:0}.pergunte-mic{flex:none;width:46px;min-height:46px;align-self:flex-end;display:grid;place-items:center;border:1px solid var(--line);border-radius:10px;background:var(--surface,#fff);color:var(--accent);cursor:pointer}.pergunte-mic:disabled{opacity:.5;cursor:not-allowed}.pergunte-mic.ouvindo{background:#fff1f1;border-color:#c62828;color:#c62828;animation:pergunte-pulso 1.5s infinite}.pergunte-voz-status{display:block;min-height:18px;margin-top:4px;font-size:12px;color:var(--muted)}@keyframes pergunte-pulso{50%{box-shadow:0 0 0 6px rgba(198,40,40,.16)}}@media(max-width:600px){.pergunte-fab{right:14px;bottom:14px;min-height:50px;padding:0 15px}.pergunte-fab span{font-size:13px}}
+.pergunte-fab-area{position:fixed;right:max(10px,env(safe-area-inset-right));bottom:max(76px,env(safe-area-inset-bottom));z-index:19;display:flex;align-items:center;gap:7px}
+.pergunte-fab{position:relative;display:flex;align-items:center;justify-content:center;gap:9px;min-height:50px;padding:0 17px;border:0;border-radius:999px;background:var(--accent,#2563eb);color:#fff;box-shadow:0 8px 26px rgba(15,23,42,.28);font:600 14px/1.2 Inter,system-ui,sans-serif;cursor:pointer;transition:width .18s ease,height .18s ease,padding .18s ease,transform .16s ease,box-shadow .16s ease}.pergunte-fab:hover{transform:translateY(-2px);box-shadow:0 11px 30px rgba(15,23,42,.34)}.pergunte-fab[hidden]{display:none}.pergunte-fab.ouvindo{background:#c62828;animation:pergunte-pulso 1.5s infinite}.pergunte-fab svg{flex:none}.pergunte-fab-area.minimizado .pergunte-fab{width:48px;height:48px;min-height:48px;padding:0;gap:0}.pergunte-fab-area.minimizado .pergunte-fab span{display:none}
+.pergunte-fab-toggle{width:30px;height:30px;display:grid;place-items:center;padding:0;border:1px solid rgba(255,255,255,.35);border-radius:50%;background:var(--surface,#fff);color:var(--ink);box-shadow:0 3px 12px rgba(15,23,42,.2);font:600 16px/1 system-ui,sans-serif;cursor:pointer}
+.pergunte-fab-area.minimizado .pergunte-fab-toggle{position:absolute;right:-3px;top:-6px;width:19px;height:19px;border:0;background:var(--surface,#fff);font-size:12px;z-index:1}
+.pergunte-voz-linha{display:flex;align-items:stretch;gap:8px}.pergunte-voz-linha textarea{flex:1;min-width:0}.pergunte-mic{flex:none;width:46px;min-height:46px;align-self:flex-end;display:grid;place-items:center;border:1px solid var(--line);border-radius:10px;background:var(--surface,#fff);color:var(--accent);cursor:pointer}.pergunte-mic:disabled{opacity:.5;cursor:not-allowed}.pergunte-mic.ouvindo{background:#fff1f1;border-color:#c62828;color:#c62828;animation:pergunte-pulso 1.5s infinite}.pergunte-voz-status{display:block;min-height:18px;margin-top:4px;font-size:12px;color:var(--muted)}@keyframes pergunte-pulso{50%{box-shadow:0 0 0 6px rgba(198,40,40,.16)}}@media(max-width:600px){.pergunte-fab-area{right:max(8px,env(safe-area-inset-right));bottom:max(70px,env(safe-area-inset-bottom))}.pergunte-fab-area:not(.minimizado) .pergunte-fab{min-height:48px;padding:0 13px}.pergunte-fab-area:not(.minimizado) .pergunte-fab span{font-size:12px}}
 </style>
 
 <script>/* @supabase/supabase-js 2.45.4 (MIT), embutido para o arquivo abrir sem depender de CDN */
@@ -7286,18 +7293,32 @@ function montaLinha(alvoKey, o0) {
   else { Object.assign(r, o); if (alvoKey === 'vendas' && IMPST.campanhaVinculo) r.campanha_id = IMPST.campanhaVinculo; }
   return r;
 }
-async function impExecuta(V) {
-  const alvo = IMP_ALVOS[IMPST.alvo], tab = alvo.tabela; let ok = 0, vinculadosExistentes = 0, jaNaCampanha = 0, preservadosOutraCampanha = 0, ambiguos = 0; const erros = [];
+async function impExecuta(V, onProgresso = () => {}) {
+  onProgresso({ texto: 'Preparando os registros…', percentual: 2 });
+  const alvo = IMP_ALVOS[IMPST.alvo], tab = alvo.tabela; let ok = 0, vinculadosExistentes = 0, jaNaCampanha = 0, datasAtualizadas = 0, preservadosOutraCampanha = 0, ambiguos = 0; const erros = [];
   let linhas = V.prontas.map(p => ({ n: p.n, r: montaLinha(IMPST.alvo, p.o) }));
   if (IMPST.alvo === 'produtos') { const tags = new Set((await q(sb.from('produtos').select('tag').eq('workspace_id', S.ws).limit(5000))).map(x => x.tag)); linhas.forEach(x => { let t = x.r.tag ? impSlug(x.r.tag) : impSlug(x.r.nome), b = t, i = 2; while (tags.has(t)) t = b + '-' + i++; tags.add(t); x.r.tag = t; }); }
   const grupos = {}; linhas.forEach(x => { (grupos[Object.keys(x.r).sort().join('|')] = grupos[Object.keys(x.r).sort().join('|')] || []).push(x); });
   const lotes = []; Object.values(grupos).forEach(g => { for (let i = 0; i < g.length; i += 50) lotes.push(g.slice(i, i + 50)); });
-  for (const lote of lotes) {
+  let processadas = 0;
+  for (let i = 0; i < lotes.length; i++) {
+    const lote = lotes[i];
+    onProgresso({ texto: `Enviando lote ${i + 1} de ${lotes.length} · ${lote.length} registros; ${processadas} de ${linhas.length} concluídos`, percentual: linhas.length ? Math.round(5 + processadas / linhas.length * 75) : 80 });
     const r1 = await sb.from(tab).insert(lote.map(x => x.r));
-    if (!r1.error) { ok += lote.length; continue; }
-    for (const x of lote) { const r2 = await sb.from(tab).insert(x.r); if (r2.error) erros.push(`linha ${x.n}: ${r2.error.message}`); else ok++; }
+    if (!r1.error) {
+      ok += lote.length; processadas += lote.length;
+      onProgresso({ texto: `Lote ${i + 1} de ${lotes.length} concluído · ${processadas} de ${linhas.length} registros importados`, percentual: linhas.length ? Math.round(5 + processadas / linhas.length * 75) : 80 });
+      continue;
+    }
+    for (const x of lote) {
+      const r2 = await sb.from(tab).insert(x.r);
+      if (r2.error) erros.push(`linha ${x.n}: ${r2.error.message}`); else ok++;
+      processadas++;
+      if (processadas % 5 === 0 || processadas === linhas.length) onProgresso({ texto: `Importando registros · ${processadas} de ${linhas.length}${erros.length ? ` · ${erros.length} com falha` : ''}`, percentual: linhas.length ? Math.round(5 + processadas / linhas.length * 75) : 80 });
+    }
   }
   if (IMPST.alvo === 'pessoas' && IMPST.campanhaVinculo) {
+    onProgresso({ texto: 'Vinculando Leads existentes que ainda não têm campanha…', percentual: 84 });
     const ignoradasGrowth = V.ignoradas.filter(x => ['já existe no Growths', 'telefone já existe no Growths'].includes(x.motivo));
     const ids = new Set();
     for (const item of ignoradasGrowth) {
@@ -7307,17 +7328,19 @@ async function impExecuta(V) {
       const candidatos = [...new Map([...porEmail, ...porTelefone].map(p => [p.id, p])).values()];
       if (candidatos.length !== 1) { if (candidatos.length > 1) ambiguos++; continue; }
       const pessoa = candidatos[0];
-      if (pessoa.campanha_id === IMPST.campanhaVinculo) { jaNaCampanha++; continue; }
-      if (pessoa.campanha_id) { preservadosOutraCampanha++; continue; }
-      ids.add(pessoa.id);
+      if (pessoa.campanha_id && pessoa.campanha_id !== IMPST.campanhaVinculo) { preservadosOutraCampanha++; continue; }
+      if (pessoa.campanha_id === IMPST.campanhaVinculo) jaNaCampanha++;
+      ids.add(JSON.stringify({ pessoa_id: pessoa.id, entrou_em: item.o && item.o.criado_em || null }));
     }
     if (ids.size) {
-      const atualizacao = await sb.from('pessoas').update({ campanha_id: IMPST.campanhaVinculo }).eq('workspace_id', S.ws).in('id', [...ids]).is('campanha_id', null).select('id');
+      const itens = [...ids].map(x => JSON.parse(x));
+      const atualizacao = await sb.rpc('importar_leads_vincular_campanha', { p_campanha: IMPST.campanhaVinculo, p_itens: itens });
       if (atualizacao.error) erros.push('Não consegui vincular os Leads que já existiam: ' + atualizacao.error.message);
-      else vinculadosExistentes = (atualizacao.data || []).length;
+      else { vinculadosExistentes = Number(atualizacao.data && atualizacao.data.vinculados || 0); datasAtualizadas = Number(atualizacao.data && atualizacao.data.datas_atualizadas || 0); }
     }
   }
-  return { ok, erros, vinculadosExistentes, jaNaCampanha, preservadosOutraCampanha, ambiguos };
+  onProgresso({ texto: 'Gravando o resultado e atualizando a conferência…', percentual: 96 });
+  return { ok, erros, vinculadosExistentes, jaNaCampanha, datasAtualizadas, preservadosOutraCampanha, ambiguos };
 }
 /* cria um campo personalizado do cliente para uma coluna da planilha que não tem destino */
 function impNovoCampo(i) {
@@ -7357,13 +7380,36 @@ function impDesenha() {
     ${V.problemas.length ? `<div class="panel"><div class="head"><h2 style="margin:0">Linhas com problema</h2><button class="btn sm" id="impBaixa">Baixar linhas com problema (CSV)</button></div><div class="tw"><table><thead><tr><th>Linha</th><th>O que está errado</th></tr></thead><tbody>${V.problemas.slice(0, 30).map(p => `<tr style="background:var(--bad-soft)"><td>${p.n}</td><td><small>${esc(p.erros.join(' · '))}</small></td></tr>`).join('')}</tbody></table></div>${V.problemas.length > 30 ? `<span class="muted">Mostrando 30 de ${V.problemas.length}. Baixe o CSV para ver todas.</span>` : ''}</div>` : ''}
     <div class="panel"><div class="head"><div><h2 style="margin:0">3. Importar</h2><span class="muted">${esc(alvo.aviso)}</span></div>
       <button class="btn pri" id="impGo"${bloqueado ? ' disabled' : ''}>${V.prontas.length ? `Importar ${V.prontas.length} ${esc(alvo.nome.toLowerCase())}` : 'Vincular Leads existentes à campanha'}</button></div>
+      <div id="impFeedback" class="panel" role="status" aria-live="polite" hidden style="margin-top:10px;background:var(--accent-soft,rgba(80,140,255,.08))">
+        <b id="impFeedbackTexto">Preparando a importação…</b>
+        <progress id="impFeedbackBarra" max="100" value="0" style="display:block;width:100%;height:12px;margin-top:8px"></progress>
+      </div>
       ${V.bloqueio.length ? `<div class="pill bad" style="align-self:flex-start">Falta ligar: ${esc(V.bloqueio.join(', '))}</div>` : ''}
-      ${IMPST.res ? `<div class="panel" style="background:${IMPST.res.erros.length ? 'var(--warn-soft)' : 'var(--good-soft)'}"><b>${IMPST.res.ok} importado(s).</b> ${IMPST.res.vinculadosExistentes ? `${IMPST.res.vinculadosExistentes} Lead(s) existente(s) vinculado(s) à campanha. ` : ''}${IMPST.res.jaNaCampanha ? `${IMPST.res.jaNaCampanha} já estavam nessa campanha. ` : ''}${IMPST.res.preservadosOutraCampanha ? `${IMPST.res.preservadosOutraCampanha} permaneceram em outra campanha. ` : ''}${IMPST.res.ambiguos ? `${IMPST.res.ambiguos} não foram vinculados porque e-mail/telefone apontaram para mais de um cadastro. ` : ''}${IMPST.res.erros.length ? IMPST.res.erros.length + ' falharam no banco:<ul style="margin:6px 0 0 18px">' + IMPST.res.erros.slice(0, 15).map(e => '<li>' + esc(e) + '</li>').join('') + '</ul>' : ''}</div>` : ''}</div>`;
+      ${IMPST.res ? `<div class="panel" style="background:${IMPST.res.erros.length ? 'var(--warn-soft)' : 'var(--good-soft)'}"><b>${IMPST.res.ok} importado(s).</b> ${IMPST.res.vinculadosExistentes ? `${IMPST.res.vinculadosExistentes} Lead(s) existente(s) vinculado(s) à campanha. ` : ''}${IMPST.res.jaNaCampanha ? `${IMPST.res.jaNaCampanha} já estavam nessa campanha. ` : ''}${IMPST.res.datasAtualizadas ? `Data de entrada na campanha atualizada para ${IMPST.res.datasAtualizadas} Lead(s). ` : ''}${IMPST.res.preservadosOutraCampanha ? `${IMPST.res.preservadosOutraCampanha} permaneceram em outra campanha. ` : ''}${IMPST.res.ambiguos ? `${IMPST.res.ambiguos} não foram vinculados porque e-mail/telefone apontaram para mais de um cadastro. ` : ''}${IMPST.res.erros.length ? IMPST.res.erros.length + ' falharam no banco:<ul style="margin:6px 0 0 18px">' + IMPST.res.erros.slice(0, 15).map(e => '<li>' + esc(e) + '</li>').join('') + '</ul>' : ''}</div>` : ''}</div>`;
   const selCamp = $('#impCampanha'); if (selCamp) selCamp.onchange = () => { IMPST.campanhaVinculo = selCamp.value; const item = IMPQ.itens.find(i => i.id === IMPST.q); if (item) item.campanhaId = selCamp.value; impDesenha(); };
   el.querySelectorAll('[data-imap]').forEach(s => s.onchange = () => { IMPST.mapa[s.dataset.imap] = Number(s.value); impDesenha(); });
   el.querySelectorAll('[data-novocampo]').forEach(b => b.onclick = () => impNovoCampo(Number(b.dataset.novocampo)));
   if ($('#impBaixa')) $('#impBaixa').onclick = () => impBaixaProblemas(V);
-  $('#impGo').onclick = () => act(async () => { IMPST.res = await impExecuta(V); await impCarregaRefs(); impDesenha(); await impPosImporta(); }, 'Importação concluída');
+  $('#impGo').onclick = async () => {
+    const botao = $('#impGo'), feedback = $('#impFeedback'), texto = $('#impFeedbackTexto'), barra = $('#impFeedbackBarra');
+    if (!botao || botao.disabled) return;
+    botao.disabled = true; botao.textContent = 'Importando…'; feedback.hidden = false; feedback.style.background = 'var(--accent-soft,rgba(80,140,255,.08))'; IMPST.res = null;
+    const progresso = p => { texto.textContent = p.texto; barra.value = p.percentual; };
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    const concluiu = await act(async () => {
+      IMPST.res = await impExecuta(V, progresso);
+      try { await impCarregaRefs(); } catch (e) { IMPST.res.erros.push('Importação concluída, mas a lista de cadastros não atualizou: ' + e.message); }
+      progresso({ texto: IMPST.res.erros.length ? 'Importação finalizada. Confira os registros com falha abaixo.' : 'Importação concluída. Atualizando o resumo…', percentual: 100 });
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      impDesenha(); await impPosImporta();
+      return true;
+    }, 'Importação encerrada. Confira o resumo abaixo.');
+    if (!concluiu) {
+      feedback.hidden = false; feedback.style.background = 'var(--bad-soft)'; texto.textContent = 'Ocorreu um erro durante a importação. Alguns registros podem ter sido gravados. Confira o erro e o resumo antes de tentar novamente.';
+      barra.value = 0;
+      if (botao.isConnected) { botao.disabled = false; botao.textContent = V.prontas.length ? `Importar ${V.prontas.length} ${alvo.nome.toLowerCase()}` : 'Vincular Leads existentes à campanha'; }
+    }
+  };
 }
 /* ---- fila de arquivos: o sistema identifica o que há em cada arquivo e a pessoa dá o ok ---- */
 const IMP_SIG = {
@@ -22120,6 +22166,19 @@ function iaVozIniciar() {
   try{recognition.start();iaVozAtualizaBotoes(true,'Ouvindo… fale sua pergunta. O envio só acontece quando você tocar em Perguntar.');tx.focus();}
   catch(e){sess.ativa=false;iaVozAtualizaBotoes(false,'Não consegui iniciar o microfone. Verifique a permissão do navegador.');}
 }
+function pergunteFabAlterna(recolhido) {
+  const area = $('#pergunteFabArea'), toggle = $('#pergunteFabToggle');
+  if (!area || !toggle) return;
+  const mini = recolhido == null ? !area.classList.contains('minimizado') : !!recolhido;
+  area.classList.toggle('minimizado', mini);
+  toggle.textContent = mini ? '↗' : '−';
+  toggle.title = mini ? 'Expandir' : 'Recolher';
+  toggle.setAttribute('aria-label', mini ? 'Expandir botão Pergunte ao Growth' : 'Recolher botão Pergunte ao Growth');
+  try { localStorage.setItem('growth_pergunte_fab_minimizado', mini ? '1' : '0'); } catch (e) {}
+}
+try {
+  if (localStorage.getItem('growth_pergunte_fab_minimizado') === '0') pergunteFabAlterna(false);
+} catch (e) {}
 async function pergunteFabAtiva(){
   if(iaVozSessao?.ativa){iaVozParar();return;}
   if(!S.user||!S.ws){toast('Entre em um workspace para perguntar ao Growth.',true);return;}
