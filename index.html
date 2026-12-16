@@ -7252,7 +7252,7 @@ function impValida() {
 async function impCarregaRefs() {
   const w = S.ws, refs = { produtos: {}, pessoas: {}, campanhas: {}, ofertas: {} };
   (await q(sb.from('ofertas').select('id,nome').eq('workspace_id', w).limit(5000)).catch(() => [])).forEach(x => { refs.ofertas[pcNorm(x.nome)] = x.id; });
-  const [pr, pe, ca] = await Promise.all([q(sb.from('produtos').select('id,nome,tag').eq('workspace_id', w).limit(5000)), q(sb.from('pessoas').select('id,nome,email,telefone,campanha_id').eq('workspace_id', w).limit(50000)), q(sb.from('campanhas').select('id,nome').eq('workspace_id', w).limit(5000))]);
+  const [pr, pe, ca] = await Promise.all([q(sb.from('produtos').select('id,nome,tag').eq('workspace_id', w).limit(5000)), ceTudo(() => sb.from('pessoas').select('id,nome,email,telefone,campanha_id').eq('workspace_id', w).order('id')), q(sb.from('campanhas').select('id,nome').eq('workspace_id', w).limit(5000))]);
   IMPST.pessoasExistentes = pe;
   IMPST.listaCampanhas = ca;
   pr.forEach(x => { refs.produtos[pcNorm(x.nome)] = x.id; if (x.tag) refs.produtos[pcNorm(x.tag)] = x.id; });
