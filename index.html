@@ -7252,7 +7252,7 @@ function impValida() {
 async function impCarregaRefs() {
   const w = S.ws, refs = { produtos: {}, pessoas: {}, campanhas: {}, ofertas: {} };
   (await q(sb.from('ofertas').select('id,nome').eq('workspace_id', w).limit(5000)).catch(() => [])).forEach(x => { refs.ofertas[pcNorm(x.nome)] = x.id; });
-  const [pr, pe, ca] = await Promise.all([q(sb.from('produtos').select('id,nome,tag').eq('workspace_id', w).limit(5000)), ceTudo(() => sb.from('pessoas').select('id,nome,email,telefone,campanha_id').eq('workspace_id', w).order('id')), q(sb.from('campanhas').select('id,nome').eq('workspace_id', w).limit(5000))]);
+  const [pr, pe, ca] = await Promise.all([q(sb.from('produtos').select('id,nome,tag').eq('workspace_id', w).limit(5000)), impPessoasExistentes(w), q(sb.from('campanhas').select('id,nome').eq('workspace_id', w).limit(5000))]);
   IMPST.pessoasExistentes = pe;
   IMPST.listaCampanhas = ca;
   pr.forEach(x => { refs.produtos[pcNorm(x.nome)] = x.id; if (x.tag) refs.produtos[pcNorm(x.tag)] = x.id; });
@@ -7265,6 +7265,18 @@ async function impCarregaRefs() {
   else if (a.dedupe === 'nome') { const t = await q(sb.from(a.tabela).select('nome').eq('workspace_id', w).limit(5000)); t.forEach(x => ex.add(pcNorm(x.nome))); }
   else if (a.dedupe === 'id_externo') { const t = await q(sb.from('vendas').select('id_externo').eq('workspace_id', w).not('id_externo', 'is', null).limit(50000)); t.forEach(x => ex.add(pcNorm(x.id_externo))); }
   IMPST.existentes = ex;
+}
+async function impPessoasExistentes(workspaceId) {
+  const pessoas = []; let cursor = null;
+  for (let pagina = 0; pagina < 100; pagina++) {
+    let consulta = sb.from('pessoas').select('id,nome,email,telefone,campanha_id').eq('workspace_id', workspaceId).order('id', { ascending: true }).limit(500);
+    if (cursor) consulta = consulta.gt('id', cursor);
+    const lote = await q(consulta);
+    if (!lote.length) return pessoas;
+    pessoas.push(...lote); cursor = lote[lote.length - 1].id;
+    if (lote.length < 500) return pessoas;
+  }
+  throw new Error('A leitura da base de contatos passou de 50.000 registros. Refine o arquivo ou solicite uma importação assistida.');
 }
 async function impLerArquivo(f, txt) {
   let linhas;
@@ -7295,7 +7307,7 @@ function montaLinha(alvoKey, o0) {
 }
 async function impExecuta(V, onProgresso = () => {}) {
   onProgresso({ texto: 'Preparando os registros…', percentual: 2 });
-  const alvo = IMP_ALVOS[IMPST.alvo], tab = alvo.tabela; let ok = 0, vinculadosExistentes = 0, jaNaCampanha = 0, datasAtualizadas = 0, preservadosOutraCampanha = 0, ambiguos = 0; const erros = [];
+  const alvo = IMP_ALVOS[IMPST.alvo], tab = alvo.tabela; let ok = 0, vinculadosExistentes = 0, jaNaCampanha = 0, datasAtualizadas = 0, preservadosOutraCampanha = 0, ambiguos = 0, inscricoesRegistradas = 0, inscricoesJaRegistradas = 0, inscricoesSemCorrespondencia = 0; const erros = [];
   let linhas = V.prontas.map(p => ({ n: p.n, r: montaLinha(IMPST.alvo, p.o) }));
   if (IMPST.alvo === 'produtos') { const tags = new Set((await q(sb.from('produtos').select('tag').eq('workspace_id', S.ws).limit(5000))).map(x => x.tag)); linhas.forEach(x => { let t = x.r.tag ? impSlug(x.r.tag) : impSlug(x.r.nome), b = t, i = 2; while (tags.has(t)) t = b + '-' + i++; tags.add(t); x.r.tag = t; }); }
   const grupos = {}; linhas.forEach(x => { (grupos[Object.keys(x.r).sort().join('|')] = grupos[Object.keys(x.r).sort().join('|')] || []).push(x); });
@@ -7334,13 +7346,42 @@ async function impExecuta(V, onProgresso = () => {}) {
     }
     if (ids.size) {
       const itens = [...ids].map(x => JSON.parse(x));
-      const atualizacao = await sb.rpc('importar_leads_vincular_campanha', { p_campanha: IMPST.campanhaVinculo, p_itens: itens });
-      if (atualizacao.error) erros.push('Não consegui vincular os Leads que já existiam: ' + atualizacao.error.message);
-      else { vinculadosExistentes = Number(atualizacao.data && atualizacao.data.vinculados || 0); datasAtualizadas = Number(atualizacao.data && atualizacao.data.datas_atualizadas || 0); }
+      const tamanhoLoteVinculo = 500, totalLotesVinculo = Math.ceil(itens.length / tamanhoLoteVinculo);
+      for (let i = 0; i < totalLotesVinculo; i++) {
+        const lote = itens.slice(i * tamanhoLoteVinculo, (i + 1) * tamanhoLoteVinculo);
+        onProgresso({ texto: `Vinculando lote ${i + 1} de ${totalLotesVinculo} · ${vinculadosExistentes} vinculados`, percentual: Math.min(95, 84 + Math.round((i / totalLotesVinculo) * 11)) });
+        const atualizacao = await sb.rpc('importar_leads_vincular_campanha', { p_campanha: IMPST.campanhaVinculo, p_itens: lote });
+        if (atualizacao.error) erros.push(`Lote ${i + 1} de vínculos: ${atualizacao.error.message}`);
+        else { vinculadosExistentes += Number(atualizacao.data && atualizacao.data.vinculados || 0); datasAtualizadas += Number(atualizacao.data && atualizacao.data.datas_atualizadas || 0); }
+      }
+    }
+    // Cada linha válida representa uma inscrição. A chave estável torna a repetição
+    // do mesmo arquivo idempotente e permite contar duplicatas em linhas diferentes.
+    const candidatasInscricao = [...V.prontas, ...V.ignoradas].filter(x => x.o && (x.o.email || x.o.telefone));
+    const itensInscricao = await Promise.all(candidatasInscricao.map(async x => {
+      const o = x.o, identidade = [o.email || '', o.telefone || '', o.criado_em || '', o.canal_origem || '', o.utm_source || '', o.utm_medium || '', o.utm_campaign || '', o.utm_content || ''].join('|');
+      const base = [S.ws, IMPST.campanhaVinculo, IMPST.arquivo, x.n, identidade].join('|');
+      let chave;
+      try { const bytes = new TextEncoder().encode(base), hash = await crypto.subtle.digest('SHA-256', bytes); chave = [...new Uint8Array(hash)].map(b => b.toString(16).padStart(2, '0')).join(''); }
+      catch (_) { chave = encodeURIComponent(base).slice(0, 180); }
+      return { evento_key: `importacao:${chave}`, email: o.email || null, telefone: o.telefone || null, inscrito_em: o.criado_em || null,
+        canal: o.canal_origem || null, utm_source: o.utm_source || null, utm_medium: o.utm_medium || null, utm_campaign: o.utm_campaign || null, utm_content: o.utm_content || null };
+    }));
+    const tamanhoLoteInscricoes = 300, totalLotesInscricoes = Math.ceil(itensInscricao.length / tamanhoLoteInscricoes);
+    for (let i = 0; i < totalLotesInscricoes; i++) {
+      onProgresso({ texto: `Registrando inscrições e fontes · lote ${i + 1} de ${totalLotesInscricoes}`, percentual: Math.min(96, 95 + Math.round((i / totalLotesInscricoes) * 2)) });
+      const resultado = await sb.rpc('importar_inscricoes_campanha', { p_campanha: IMPST.campanhaVinculo, p_itens: itensInscricao.slice(i * tamanhoLoteInscricoes, (i + 1) * tamanhoLoteInscricoes) });
+      if (resultado.error) erros.push(`Lote de inscrições ${i + 1}: ${resultado.error.message}`);
+      else {
+        inscricoesRegistradas += Number(resultado.data && resultado.data.inscricoes_registradas || 0);
+        inscricoesJaRegistradas += Number(resultado.data && resultado.data.ja_registradas || 0);
+        ambiguos += Number(resultado.data && resultado.data.ambiguas || 0);
+        inscricoesSemCorrespondencia += Number(resultado.data && resultado.data.sem_contato_correspondente || 0);
+      }
     }
   }
   onProgresso({ texto: 'Gravando o resultado e atualizando a conferência…', percentual: 96 });
-  return { ok, erros, vinculadosExistentes, jaNaCampanha, datasAtualizadas, preservadosOutraCampanha, ambiguos };
+  return { ok, erros, vinculadosExistentes, jaNaCampanha, datasAtualizadas, preservadosOutraCampanha, ambiguos, inscricoesRegistradas, inscricoesJaRegistradas, inscricoesSemCorrespondencia };
 }
 /* cria um campo personalizado do cliente para uma coluna da planilha que não tem destino */
 function impNovoCampo(i) {
@@ -7385,7 +7426,7 @@ function impDesenha() {
         <progress id="impFeedbackBarra" max="100" value="0" style="display:block;width:100%;height:12px;margin-top:8px"></progress>
       </div>
       ${V.bloqueio.length ? `<div class="pill bad" style="align-self:flex-start">Falta ligar: ${esc(V.bloqueio.join(', '))}</div>` : ''}
-      ${IMPST.res ? `<div class="panel" style="background:${IMPST.res.erros.length ? 'var(--warn-soft)' : 'var(--good-soft)'}"><b>${IMPST.res.ok} importado(s).</b> ${IMPST.res.vinculadosExistentes ? `${IMPST.res.vinculadosExistentes} Lead(s) existente(s) vinculado(s) à campanha. ` : ''}${IMPST.res.jaNaCampanha ? `${IMPST.res.jaNaCampanha} já estavam nessa campanha. ` : ''}${IMPST.res.datasAtualizadas ? `Data de entrada na campanha atualizada para ${IMPST.res.datasAtualizadas} Lead(s). ` : ''}${IMPST.res.preservadosOutraCampanha ? `${IMPST.res.preservadosOutraCampanha} permaneceram em outra campanha. ` : ''}${IMPST.res.ambiguos ? `${IMPST.res.ambiguos} não foram vinculados porque e-mail/telefone apontaram para mais de um cadastro. ` : ''}${IMPST.res.erros.length ? IMPST.res.erros.length + ' falharam no banco:<ul style="margin:6px 0 0 18px">' + IMPST.res.erros.slice(0, 15).map(e => '<li>' + esc(e) + '</li>').join('') + '</ul>' : ''}</div>` : ''}</div>`;
+      ${IMPST.res ? `<div class="panel" style="background:${IMPST.res.erros.length ? 'var(--warn-soft)' : 'var(--good-soft)'}"><b>${IMPST.res.ok} importado(s).</b> ${IMPST.res.vinculadosExistentes ? `${IMPST.res.vinculadosExistentes} Lead(s) existente(s) vinculado(s) à campanha. ` : ''}${IMPST.res.jaNaCampanha ? `${IMPST.res.jaNaCampanha} já estavam nessa campanha. ` : ''}${IMPST.res.inscricoesRegistradas ? `${IMPST.res.inscricoesRegistradas} inscrição(ões) com origem registrada. ` : ''}${IMPST.res.inscricoesJaRegistradas ? `${IMPST.res.inscricoesJaRegistradas} inscrição(ões) já estavam registradas; a reimportação não duplicou. ` : ''}${IMPST.res.inscricoesSemCorrespondencia ? `${IMPST.res.inscricoesSemCorrespondencia} linha(s) não encontraram contato para vincular. ` : ''}${IMPST.res.datasAtualizadas ? `Data de entrada na campanha atualizada para ${IMPST.res.datasAtualizadas} Lead(s). ` : ''}${IMPST.res.preservadosOutraCampanha ? `${IMPST.res.preservadosOutraCampanha} permaneceram em outra campanha. ` : ''}${IMPST.res.ambiguos ? `${IMPST.res.ambiguos} não foram vinculados porque e-mail/telefone apontaram para mais de um cadastro. ` : ''}${IMPST.res.erros.length ? IMPST.res.erros.length + ' falharam no banco:<ul style="margin:6px 0 0 18px">' + IMPST.res.erros.slice(0, 15).map(e => '<li>' + esc(e) + '</li>').join('') + '</ul>' : ''}</div>` : ''}</div>`;
   const selCamp = $('#impCampanha'); if (selCamp) selCamp.onchange = () => { IMPST.campanhaVinculo = selCamp.value; const item = IMPQ.itens.find(i => i.id === IMPST.q); if (item) item.campanhaId = selCamp.value; impDesenha(); };
   el.querySelectorAll('[data-imap]').forEach(s => s.onchange = () => { IMPST.mapa[s.dataset.imap] = Number(s.value); impDesenha(); });
   el.querySelectorAll('[data-novocampo]').forEach(b => b.onclick = () => impNovoCampo(Number(b.dataset.novocampo)));
@@ -11497,13 +11538,14 @@ async function tcCaptacao(el, c) {
   const [cad, ccs, AB] = await Promise.all([q(sb.from('canais').select('codigo,nome').eq('workspace_id', S.ws)).catch(() => []), q(sb.from('campanha_canais').select('*').eq('campanha_id', c.id)).catch(() => []),
     q(sb.rpc('abandonos_resumo', { p_ws: S.ws, p_ini: c.data_inicio || '2000-01-01', p_fim: hoje(), p_campanha: c.id })).catch(() => null)]);
   const recorte = x => [x.fase ? 'Fase: ' + x.fase : '', x.canal ? canalNome(cad, x.canal) : '', x.temperatura ? TEMP[x.temperatura] : '', x.segmento ? SEG[x.segmento] : '', x.data_ini || x.data_fim ? (x.data_ini ? dd(x.data_ini) : '…') + ' a ' + (x.data_fim ? dd(x.data_fim) : '…') : ''].filter(Boolean).join(' · ') || 'Campanha toda';
-  el.innerHTML = `<div class="panel"><h2>Captação</h2><span class="muted">Cada pessoa conta uma vez por campanha (pelo telefone ou e-mail). Nova tentativa de cadastro de quem já entrou não vira lead novo: soma em "repetidas".</span>
-    <div class="kpis" style="margin-top:8px">${kpi('Leads únicos', num(K.leads), num(K.tentativas) + ' tentativa(s) de cadastro')}${kpi('Cadastros repetidos', num(K.repetidas), K.taxa_duplicidade == null ? '' : 'duplicidade de ' + fMeta(K.taxa_duplicidade, 'pct'))}
+  el.innerHTML = `<div class="panel"><h2>Captação</h2><span class="muted">Inscrições contam cada cadastro na campanha. Leads únicos contam cada pessoa uma vez. Reinscrições mostram novas entradas da mesma pessoa; a fonte é atribuída por inscrição quando o dado foi registrado.</span>
+    <div class="kpis" style="margin-top:8px">${kpi('Inscrições totais', num(K.tentativas), 'todas as entradas registradas')}${kpi('Leads únicos', num(K.leads), 'pessoas distintas na campanha')}${kpi('Reinscrições', num(K.repetidas), K.taxa_duplicidade == null ? '' : 'duplicidade de ' + fMeta(K.taxa_duplicidade, 'pct'))}
     ${kpi('Alunos / não alunos', num(K.alunos) + ' / ' + num(K.nao_alunos), 'aluno na hora em que entrou')}${kpi('Já eram clientes', num(K.ja_clientes), 'compraram antes de entrar')}${kpi('Qualificados', num(K.qualificados), K.leads ? fMeta(K.qualificados * 100 / K.leads, 'pct') + ' dos leads' : '')}
     ${AB && AB.abandonos ? kpi('Checkout abandonado', num(AB.abandonos), num(AB.recuperados) + ' recuperado(s) · ' + fMeta(AB.taxa_recuperacao, 'pct')) : ''}</div>
     <div class="filters" style="margin-top:8px"><button type="button" class="btn" id="ldReceber">Receber leads de formulários</button><button type="button" class="btn" id="ldReligar" title="Liga à campanha os leads que chegaram com o utm_campaign dos canais dela antes de o canal existir">Religar leads</button>
     <span class="muted">Página de captura, Respondi e Meta Lead Ads gravam direto aqui, pelo utm_campaign de cada canal.</span></div>
-    ${(K.por_canal || []).length ? `<div class="tw"><table><thead><tr><th>Canal</th><th>Público</th><th class="n">Leads</th><th class="n">Repetidas</th><th class="n">Qualificados</th><th class="n">Alunos</th></tr></thead><tbody>${K.por_canal.map(x => `<tr><td>${esc(canalNome(cad, x.canal))}</td><td>${x.temperatura ? TEMP[x.temperatura] : '—'}</td><td class="n">${num(x.leads)}</td><td class="n">${num(x.repetidas)}</td><td class="n">${num(x.qualificados)}</td><td class="n">${num(x.alunos)}</td></tr>`).join('')}</tbody></table></div>` : ''}</div>
+    ${(K.por_origem_inscricao || []).length ? `<h3 style="margin:14px 0 6px">Inscrições por fonte</h3><p class="muted">Uma pessoa pode aparecer em mais de uma fonte quando se reinscreveu por canais diferentes. “Origem não registrada” agrupa tentativas antigas sem histórico individual de origem.</p><div class="tw"><table><thead><tr><th>Fonte / UTM source</th><th>Meio</th><th>UTM campaign</th><th class="n">Inscrições</th><th class="n">Leads únicos</th><th class="n">Reinscrições</th></tr></thead><tbody>${K.por_origem_inscricao.map(x => `<tr><td>${esc(x.fonte || 'sem origem')}</td><td>${esc(x.meio || '—')}</td><td>${esc(x.utm_campanha || '—')}</td><td class="n">${num(x.inscricoes)}</td><td class="n">${num(x.leads_unicos)}</td><td class="n">${num(x.reinscricoes)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+    ${(K.por_canal || []).length ? `<h3 style="margin:14px 0 6px">Leads por canal e perfil</h3><div class="tw"><table><thead><tr><th>Canal</th><th>Público</th><th class="n">Leads</th><th class="n">Repetidas</th><th class="n">Qualificados</th><th class="n">Alunos</th></tr></thead><tbody>${K.por_canal.map(x => `<tr><td>${esc(canalNome(cad, x.canal))}</td><td>${x.temperatura ? TEMP[x.temperatura] : '—'}</td><td class="n">${num(x.leads)}</td><td class="n">${num(x.repetidas)}</td><td class="n">${num(x.qualificados)}</td><td class="n">${num(x.alunos)}</td></tr>`).join('')}</tbody></table></div>` : ''}</div>
   <div class="panel"><div class="head"><div><h2 style="margin:0">Metas por tipo</h2><span class="muted">Meta da campanha toda ou de um recorte: fase, canal, público (frio ou quente), segmento (alunos, não alunos, já clientes) e período. Meta zero não gera percentual. Em CPL, CAC e investimento, ficar abaixo é bom.</span></div><div class="acts"><button class="btn" id="mtNova">Nova meta</button></div></div>
     ${M.length ? `<div class="tw"><table><thead><tr><th>Meta</th><th>Recorte</th><th class="n">Meta</th><th class="n">Realizado</th><th class="n">%</th><th></th><th></th></tr></thead><tbody>${M.map(x => { const u = (META_TIPO[x.tipo] || ['', 'n'])[1];
       return `<tr><td><b>${esc((META_TIPO[x.tipo] || [x.tipo])[0])}</b>${x.observacao ? '<br><small class="muted">' + esc(x.observacao) + '</small>' : ''}</td><td>${esc(recorte(x))}</td><td class="n">${fMeta(x.meta, u)}</td><td class="n">${x.realizado == null ? '<span class="muted" title="Sem dado para calcular">sem dado</span>' : fMeta(x.realizado, u)}</td>
