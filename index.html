@@ -2134,6 +2134,12 @@ async function vMktDash(m) {
   const faseG = A.camp ? campFase(camps.find(x => x.id === A.camp), P.clientes) : null, tkt = Number(P.vendas) > 0 ? Number(P.faturamento_antes_churn ?? P.receita) / Number(P.vendas) : P.ltv;
   body.innerHTML = `${capHtml}${faseG ? campFaseHtml(faseG) : ''}<div class="kpis">${kpi('Leads', num(P.leads), faseG && faseG.antes ? '' : num(P.alunos) + ' viraram alunos')}${kpi('Investido', brl(P.custo || 0), 'anúncios do período; sem anúncio, os lançamentos')}${kpi('CPL', fB(cpl), 'investimento ÷ leads')}${faseG && faseG.antes ? '' : `${kpi('Clientes', num(P.clientes), fP(div(P.clientes, P.leads)) + ' dos leads')}${kpi('CAC', fB(P.cac), 'investimento em anúncios ÷ vendas')}${kpi('Faturamento', brl(P.faturamento ?? P.receita ?? 0), 'vendas, sem as de quem saiu')}${kpi('Receita líquida', brl(P.receita || 0), 'faturamento − taxas − comissões')}${kpi('ROAS', P.roas == null ? '—' : fX(P.roas), 'faturamento ÷ investimento')}${kpi('Ticket médio', fB(tkt), 'valor das vendas ÷ vendas')}${kpi('Churn', fP(P.churn), Number(P.alunos) > 0 ? num(P.saiu) + ' saíram de ' + num(P.alunos) + ' alunos · ' + num(P.ativos) + ' ativos' : 'alunos que saíram')}`}</div>
   ${graf}<div id="mgCoh" style="display:flex;flex-direction:column;gap:16px"></div>`;
+  q(sb.rpc('marketing_faturamento_recebido', { p_ws: w, p_ini: A.ini, p_fim: A.fim, p_campanha: nul(A.camp) })).then(rec => {
+    if (!body.isConnected || !rec) return;
+    const painel = document.createElement('section'); painel.className = 'panel';
+    painel.innerHTML = `<div class="kpis">${kpi('Faturamento líquido recebido', Number(rec.informadas) ? brl(rec.recebido) : '—', `valor líquido informado nas vendas aprovadas · data da venda`)}${kpi('Vendas sem líquido informado', num(rec.sem_informacao), `${num(rec.informadas)} com valor informado`)}</div>`;
+    body.prepend(painel);
+  }).catch(e => console.warn('faturamento líquido recebido', e));
   mktComprasSemLead(body, A).catch(e => console.warn('compras sem lead', e));
   corpoCohorts($('#mgCoh'), C, A);
   mktContexto(body, A).catch(e => console.warn('contexto v0.155', e));
@@ -7211,6 +7217,7 @@ const IMP_ALVOS = {
     { k: 'comprador_telefone', l: 'Telefone do comprador', t: 'phone', al: ['telefone', 'celular', 'whatsapp', 'fone', 'phone', 'tel', 'telefone do comprador'] },
     { k: 'produto_id', l: 'Produto', req: 1, t: 'ref', ref: 'produtos', al: ['produto', 'oferta', 'item'], info: 'O produto precisa existir (importe Produtos antes).' },
     { k: 'valor_bruto', l: 'Valor bruto (R$)', req: 1, t: 'number', al: ['valor', 'valor bruto', 'total', 'preco', 'valor pago', 'faturamento'] },
+    { k: 'valor_liquido_arquivo', l: 'Valor líquido informado (R$)', t: 'number', al: ['valor liquido', 'valor líquido', 'liquido', 'receita liquida'], info: 'Guardado nos dados extras da venda. O líquido contábil é calculado pelas taxas e impostos cadastrados.' },
     { k: 'data_venda', l: 'Data da venda', t: 'datetime', al: ['data', 'data da venda', 'data de venda', 'data de compra', 'compra', 'pedido'], info: 'Sem data, usamos o dia da importação e os relatórios por período ficam errados.' },
     { k: 'forma_pagamento', l: 'Forma de pagamento', t: 'enum', opts: { pix: ['pix'], cartao_credito: ['cartao', 'cartão', 'cartao de credito', 'cartão de crédito', 'credito', 'crédito', 'credit card'], boleto: ['boleto'], outro: ['outro', 'outros', 'transferencia', 'dinheiro'] }, def: 'outro', al: ['forma de pagamento', 'pagamento', 'meio de pagamento', 'forma'], info: 'Se não vier, entra como "outro".' },
     { k: 'parcelas', l: 'Parcelas', t: 'int', al: ['parcelas', 'qtd parcelas', 'numero de parcelas'] },
@@ -7270,7 +7277,33 @@ function impAutoMapa(alvo, cab) {
   [...alvo.campos.filter(c => c.req), ...alvo.campos.filter(c => !c.req)].forEach(c => { const i = acha(c); if (i >= 0) { mapa[c.k] = i; usados.add(i); } });
   return mapa;
 }
-const IMPST = { alvo: 'pessoas', cab: [], linhas: [], mapa: {}, refs: {}, existentes: new Set(), pessoasExistentes: [], arquivo: '', res: null, q: null, extras: [], listaCampanhas: [], campanhaVinculo: '' };
+const IMPST = { alvo: 'pessoas', cab: [], linhas: [], mapa: {}, refs: {}, existentes: new Set(), pessoasExistentes: [], arquivo: '', res: null, q: null, extras: [], listaCampanhas: [], campanhaVinculo: '', unidadeVenda: 'reais' };
+// Alguns arquivos misturam centavos inteiros com valores decimais em reais.
+// O modo misto exige concordância entre bruto e líquido na mesma linha.
+function impCentavosNaLinha(linha) {
+  const coluna = (chave, nomes) => {
+    const m = IMPST.mapa[chave];
+    const i = m != null && m >= 0 ? m : IMPST.cab.findIndex(h => nomes.includes(pcNorm(h)));
+    return i >= 0 ? String(linha[i] ?? '').trim() : '';
+  };
+  const bruto = coluna('valor_bruto', ['valor bruto', 'valor', 'total']);
+  const liquido = coluna('valor_liquido_arquivo', ['valor liquido', 'liquido']);
+  return /^\d+$/.test(bruto) && /^\d+$/.test(liquido) && Number(bruto) >= 10000 && Number(liquido) >= 10000 && Number(liquido) <= Number(bruto);
+}
+function impSugereCentavos() {
+  const n = IMPST.linhas.filter(l => impCentavosNaLinha(l)).length;
+  return n > 0 && n / Math.max(1, IMPST.linhas.length) >= 0.9;
+}
+function impValorVenda(chave, bruto, linha) {
+  const n = impNum(bruto);
+  if (n == null || n < 0) return { erro: 'número inválido' };
+  const dividir = IMPST.unidadeVenda === 'centavos' || (IMPST.unidadeVenda === 'misto' && impCentavosNaLinha(linha));
+  return { v: dividir ? n / 100 : n };
+}
+function impConvLinha(c, bruto, linha, refs) {
+  if (IMPST.alvo === 'vendas' && ['valor_bruto', 'valor_liquido_arquivo'].includes(c.k) && String(bruto ?? '').trim()) return impValorVenda(c.k, bruto, linha);
+  return impConv(c, bruto, refs);
+}
 /* campos personalizados do cliente entram no de-para como campos comuns (chave x:nome) e são gravados em extras */
 const impAlvoCompleto = k => ({ ...IMP_ALVOS[k], campos: IMP_ALVOS[k].campos.concat((IMPST.extras || []).map(e => ({ k: 'x:' + e.chave, l: e.rotulo + ' (personalizado)', t: e.tipo, extra: true, al: [e.chave, e.rotulo] }))) });
 /* validação completa: status de cada campo, linhas válidas e problemas */
@@ -7279,7 +7312,7 @@ function impValida() {
   const campos = alvo.campos.map(c => {
     const col = IMPST.mapa[c.k] != null && IMPST.mapa[c.k] >= 0 ? IMPST.mapa[c.k] : -1;
     const r = { c, col, vazios: 0, invalidos: 0, fallbackTelefone: 0, exInv: null, exemplos: [] };
-    if (col >= 0) L.forEach((l, i) => { const x = impConv(c, l[col], refs); if (x.vazio) {
+    if (col >= 0) L.forEach((l, i) => { const x = impConvLinha(c, l[col], l, refs); if (x.vazio) {
       const pessoa = IMPST.alvo === 'vendas' && c.k === 'pessoa_id' ? impResolveVendaPessoa(l, '', refs) : null;
       if (pessoa && pessoa.por === 'telefone') r.fallbackTelefone++; else r.vazios++;
     } else { if (r.exemplos.length < 3) r.exemplos.push(String(l[col])); if (x.erro) {
@@ -7305,7 +7338,7 @@ function impValida() {
   L.forEach((l, i) => {
     const o = {}, erros = [];
     alvo.campos.forEach(c => { const col = IMPST.mapa[c.k]; if (col == null || col < 0) { if (c.def != null) o[c.k] = c.def; if (c.req) erros.push(`${c.l}: coluna não mapeada`); return; }
-      const x = impConv(c, l[col], refs); if (x.vazio) {
+      const x = impConvLinha(c, l[col], l, refs); if (x.vazio) {
         const pessoa = IMPST.alvo === 'vendas' && c.k === 'pessoa_id' ? impResolveVendaPessoa(l, '', refs) : null;
         if (pessoa) o[c.k] = pessoa.id; else if (c.req) erros.push(`${c.l}: vazio`); else if (c.def != null) o[c.k] = c.def;
       } else if (x.erro) {
@@ -7378,6 +7411,7 @@ async function impLerArquivo(f, txt) {
   if (linhas.length < 2) throw new Error('O arquivo precisa ter o cabeçalho (nomes das colunas) e pelo menos uma linha de dados.');
   IMPST.cab = linhas[0].map(x => String(x).trim()); IMPST.linhas = linhas.slice(1).map(l => IMPST.cab.map((_, i) => l[i] == null ? '' : l[i])); IMPST.arquivo = f ? f.name : 'texto colado'; IMPST.res = null; IMPST.q = null;
   await impCarregaRefs(); IMPST.mapa = impAutoMapa(impAlvoCompleto(IMPST.alvo), IMPST.cab);
+  IMPST.unidadeVenda = IMPST.alvo === 'vendas' && impSugereCentavos() ? 'misto' : 'reais';
 }
 function impModelo() {
   const a = impAlvoCompleto(IMPST.alvo);
@@ -7390,7 +7424,7 @@ function impBaixaProblemas(V) {
 }
 function montaLinha(alvoKey, o0) {
   const w = S.ws, r = { workspace_id: w }, o = {}, ex = {};
-  Object.entries(o0).forEach(([k, v]) => { if (k.startsWith('x:')) { if (v != null && v !== '') ex[k.slice(2)] = v; } else o[k] = v; });
+  Object.entries(o0).forEach(([k, v]) => { if (alvoKey === 'vendas' && k === 'valor_liquido_arquivo') { ex[k] = v; } else if (k.startsWith('x:')) { if (v != null && v !== '') ex[k.slice(2)] = v; } else o[k] = v; });
   r.extras = ex;
   if (alvoKey === 'pessoas') { const { situacao, ...resto } = o; Object.assign(r, resto); r.captada = true; if (situacao === 'cliente') { r.status_funil = 'cliente'; r.status_cliente = 'ativo'; r.convertido_em = o.criado_em || new Date().toISOString(); } else r.status_funil = 'lead'; if (IMPST.campanhaVinculo) r.campanha_id = IMPST.campanhaVinculo; }
   else if (alvoKey === 'produtos') { Object.assign(r, o); r.recorrente = !!o.periodicidade; if (!o.periodicidade) r.periodicidade = null; }
@@ -7527,7 +7561,12 @@ function impDesenha() {
   const rotuloVinculo = IMPST.alvo === 'pessoas' ? 'Vincular os Leads desta importação à campanha' : 'Vincular todas as vendas desta importação à campanha';
   const ajudaVinculo = IMPST.alvo === 'pessoas' ? 'Opcional. Leads novos são criados na campanha; os já existentes e sem campanha são vinculados sem alterar os demais campos. Quem já está em outra campanha permanece nela.' : 'Opcional. Sobrescreve a campanha mapeada no arquivo para todas as vendas deste lote.';
   const campanhaHtml = permiteVinculo ? `<div class="panel"><div class="grid2"><label>${rotuloVinculo}<select id="impCampanha"><option value="">Não vincular por seleção</option>${IMPST.listaCampanhas.map(x => `<option value="${x.id}"${IMPST.campanhaVinculo === x.id ? ' selected' : ''}>${esc(x.nome)}</option>`).join('')}</select><span class="muted">${ajudaVinculo}</span></label></div></div>` : '';
-  el.innerHTML = `${campanhaHtml}<div class="panel"><div class="head"><div><h2 style="margin:0">2. De-para: arquivo × Growths</h2><span class="muted">Arquivo: <b>${esc(IMPST.arquivo)}</b> · ${IMPST.linhas.length} linha(s) · ${IMPST.cab.length} coluna(s). O sistema já ligou o que reconheceu; ajuste o que quiser nas caixas.</span></div>
+  const amostraValores = IMPST.alvo === 'vendas' ? IMPST.linhas.slice(0, 3).map(l => {
+    const i = IMPST.mapa.valor_bruto; if (i == null || i < 0 || !String(l[i] ?? '').trim()) return '—';
+    const v = impValorVenda('valor_bruto', l[i], l); return v.erro ? 'inválido' : `${esc(l[i])} → ${brl(v.v)}`;
+  }).join(' · ') : '';
+  const moedaHtml = IMPST.alvo === 'vendas' ? `<div class="panel"><label>Unidade dos valores da venda<select id="impUnidadeVenda">${[['reais','Reais (1997 = R$ 1.997,00)'],['centavos','Centavos (199700 = R$ 1.997,00)'],['misto','Misto por linha, comparando bruto e líquido']].map(([v,l]) => `<option value="${v}"${IMPST.unidadeVenda === v ? ' selected' : ''}>${l}</option>`).join('')}</select></label><span class="muted">Confira a conversão antes de importar. No modo misto, bruto e líquido inteiros a partir de 10.000 são tratados como centavos quando o líquido não supera o bruto.</span><div class="muted">Prévia do bruto · ${amostraValores}</div></div>` : '';
+  el.innerHTML = `${campanhaHtml}${moedaHtml}<div class="panel"><div class="head"><div><h2 style="margin:0">2. De-para: arquivo × Growths</h2><span class="muted">Arquivo: <b>${esc(IMPST.arquivo)}</b> · ${IMPST.linhas.length} linha(s) · ${IMPST.cab.length} coluna(s). O sistema já ligou o que reconheceu; ajuste o que quiser nas caixas.</span></div>
     <div class="legend" style="gap:10px"><span class="pill good">Ok</span><span class="pill warn">Atenção: falta de um lado</span><span class="pill bad">Falta: obrigatório sem dado (a linha não entra)</span></div></div>
     <div class="tw"><table><thead><tr><th>Situação</th><th>Campo no Growths</th><th>Coluna do arquivo</th><th>Exemplos</th><th>O que acontece</th></tr></thead><tbody>
     ${V.campos.map(x => `<tr style="background:${bg[x.st]}"><td><span class="pill ${COR[x.st][0]}">${COR[x.st][1]}</span></td><td><b>${esc(x.c.l)}</b> ${x.c.req ? '<span class="pill neutral">obrigatório</span>' : ''}</td>
@@ -7545,6 +7584,7 @@ function impDesenha() {
       ${V.bloqueio.length ? `<div class="pill bad" style="align-self:flex-start">Falta ligar: ${esc(V.bloqueio.join(', '))}</div>` : ''}
       ${IMPST.res ? `<div class="panel" style="background:${IMPST.res.erros.length ? 'var(--warn-soft)' : 'var(--good-soft)'}"><b>${IMPST.res.ok} importado(s).</b> ${IMPST.res.vinculadosExistentes ? `${IMPST.res.vinculadosExistentes} Lead(s) existente(s) vinculado(s) à campanha. ` : ''}${IMPST.res.jaNaCampanha ? `${IMPST.res.jaNaCampanha} já estavam nessa campanha. ` : ''}${IMPST.res.inscricoesRegistradas ? `${IMPST.res.inscricoesRegistradas} inscrição(ões) com origem registrada. ` : ''}${IMPST.res.inscricoesJaRegistradas ? `${IMPST.res.inscricoesJaRegistradas} inscrição(ões) já estavam registradas; a reimportação não duplicou. ` : ''}${IMPST.res.inscricoesSemCorrespondencia ? `${IMPST.res.inscricoesSemCorrespondencia} linha(s) não encontraram contato para vincular. ` : ''}${IMPST.res.datasAtualizadas ? `Data de entrada na campanha atualizada para ${IMPST.res.datasAtualizadas} Lead(s). ` : ''}${IMPST.res.preservadosOutraCampanha ? `${IMPST.res.preservadosOutraCampanha} permaneceram em outra campanha. ` : ''}${IMPST.res.ambiguos ? `${IMPST.res.ambiguos} não foram vinculados porque e-mail/telefone apontaram para mais de um cadastro. ` : ''}${IMPST.res.erros.length ? IMPST.res.erros.length + ' falharam no banco:<ul style="margin:6px 0 0 18px">' + IMPST.res.erros.slice(0, 15).map(e => '<li>' + esc(e) + '</li>').join('') + '</ul>' : ''}</div>` : ''}</div>`;
   const selCamp = $('#impCampanha'); if (selCamp) selCamp.onchange = () => { IMPST.campanhaVinculo = selCamp.value; const item = IMPQ.itens.find(i => i.id === IMPST.q); if (item) item.campanhaId = selCamp.value; impDesenha(); };
+  const unidade = $('#impUnidadeVenda'); if (unidade) unidade.onchange = () => { IMPST.unidadeVenda = unidade.value; impDesenha(); };
   el.querySelectorAll('[data-imap]').forEach(s => s.onchange = () => { IMPST.mapa[s.dataset.imap] = Number(s.value); impDesenha(); });
   el.querySelectorAll('[data-novocampo]').forEach(b => b.onclick = () => impNovoCampo(Number(b.dataset.novocampo)));
   if ($('#impBaixa')) $('#impBaixa').onclick = () => impBaixaProblemas(V);
@@ -7609,6 +7649,7 @@ async function impAvalia(it, forcar) {
     }
     IMPST.alvo = alvo; IMPST.cab = it.cab; IMPST.linhas = it.linhas; IMPST.arquivo = it.nome; IMPST.res = null;
     await impCarregaRefs(); IMPST.mapa = impAutoMapa(impAlvoCompleto(alvo), it.cab);
+    IMPST.unidadeVenda = alvo === 'vendas' && impSugereCentavos() ? 'misto' : 'reais';
     const V = impValida(), nm = IMP_ALVOS[alvo].nome.toLowerCase(), rec = V.campos.filter(x => x.col >= 0).map(x => x.c.l);
     it.alvo = alvo; it.V = { prontas: V.prontas.length, problemas: V.problemas.length, ignoradas: V.ignoradas.length };
     const pend = IMPQ.itens.filter(x => x.status === 'pendente' && x.id !== it.id && x.alvo && x.alvo !== alvo).map(x => IMP_ALVOS[x.alvo].nome);
@@ -7622,6 +7663,7 @@ async function impReavaliaFila() { for (const x of IMPQ.itens.filter(i => i.stat
 async function impAbre(it) {
   IMPST.alvo = it.alvo; IMPST.cab = it.cab; IMPST.linhas = it.linhas; IMPST.arquivo = it.nome; IMPST.res = null; IMPST.q = it.id; IMPST.campanhaVinculo = it.campanhaId || IMPST.campanhaVinculo || '';
   await impCarregaRefs(); IMPST.mapa = impAutoMapa(impAlvoCompleto(it.alvo), it.cab);
+  IMPST.unidadeVenda = it.alvo === 'vendas' && impSugereCentavos() ? 'misto' : 'reais';
   if ($('#impAlvo')) $('#impAlvo').value = it.alvo;
   impDesenha(); const r = $('#impRes'); if (r && r.scrollIntoView) r.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
@@ -19714,22 +19756,29 @@ async function modalHistoricoVendas() {
 /* painel na Central de importação: as cargas de histórico, com Desfazer */
 async function modalImportarReembolsos() {
   const plataformas = await q(sb.from('plataformas_venda').select('nome').eq('workspace_id', S.ws).order('nome'));
-  const A = { cab: [], linhas: [], mapa: {}, conferido: null };
+  const campanhas = await q(sb.from('campanhas').select('id,nome').eq('workspace_id', S.ws).order('nome'));
+  const A = { cab: [], linhas: [], mapa: {}, conferido: null, historico: null, aplicarConciliados: false };
   const f = modal('Importar reembolsos', `<p class="muted">Concilie reembolsos integrais pelo código da transação e pela plataforma. Vendas não encontradas ou com valor divergente serão separadas para revisão.</p>
     <label>Plataforma<input name="plataforma" list="rebPlataformas" required placeholder="Nome usado na venda"></label>
     <datalist id="rebPlataformas">${[...new Set([...HV_PLAT.filter(p => !['Outra', 'Planilha-modelo do Growths'].includes(p)), ...plataformas.map(p => p.nome)])].map(p => `<option value="${esc(p)}"></option>`).join('')}</datalist>
     <label>Arquivo CSV ou Excel<input name="arquivo" type="file" accept=".csv,.txt,.xlsx,.xls" required></label>
+    <label class="chk"><input type="checkbox" name="semOriginal"> Registrar como histórico os reembolsos sem venda original localizada</label>
+    <label>Campanha para o histórico<select name="campanhaReb"><option value="">Selecione a campanha</option>${campanhas.map(c => `<option value="${c.id}">${esc(c.nome)}</option>`).join('')}</select></label>
     <div id="rebMapa"></div><div id="rebResumo"></div>
     <label class="chk" id="rebConfirma" hidden><input type="checkbox" name="confirmo"> Conferi e quero atualizar as vendas indicadas.</label>`, async (d) => {
       if (!A.conferido || !d.confirmo) throw new Error('Confira o arquivo e confirme a atualização.');
-      const r = await q(sb.rpc('importar_reembolsos', { ...A.conferido, p_simular: false }));
-      toast(`${num(r.aplicados)} reembolso(s) registrado(s) · ${num(r.ignorados)} ignorado(s).`);
+      let n = 0;
+      if (A.aplicarConciliados) { const r = await q(sb.rpc('importar_reembolsos', { ...A.conferido, p_simular: false })); n += Number(r.aplicados || 0); }
+      if (A.historico) { const r = await q(sb.rpc('importar_reembolsos_historicos', { ...A.historico, p_simular: false })); n += Number(r.aplicados || 0); }
+      toast(`${num(n)} reembolso(s) registrado(s).`);
     }, 'Confirmar reembolsos', true);
   const salvar = f.querySelector('.acts .pri'), mapa = f.querySelector('#rebMapa'), resumo = f.querySelector('#rebResumo'), confirma = f.querySelector('#rebConfirma');
-  const limpar = () => { A.conferido = null; salvar.disabled = true; confirma.hidden = true; f.confirmo.checked = false; resumo.innerHTML = ''; };
+  const limpar = () => { A.conferido = null; A.historico = null; A.aplicarConciliados = false; salvar.disabled = true; confirma.hidden = true; f.confirmo.checked = false; resumo.innerHTML = ''; };
   limpar();
   f.plataforma.oninput = limpar;
-  const campos = [['id_externo','Código da transação', /codigo|transacao|pedido|transaction|order|^id$/], ['data','Data do reembolso', /reembolso|refund|estorno|data/], ['valor','Valor reembolsado (opcional)', /valor|amount|value/]];
+  f.semOriginal.onchange = limpar; f.campanhaReb.onchange = limpar;
+  const campos = [['id_externo','Código da transação'], ['data','Data do reembolso'], ['valor','Valor reembolsado (opcional)'], ['data_venda','Data da venda original (para histórico)'], ['bruto','Valor bruto da venda original (para histórico)'], ['produto','Produto (opcional)']];
+  const nomesCampo = { id_externo: ['id pedido','id da venda','id da transacao','transacao','codigo da transacao','order id','id'], data: ['data de reembolso','data do reembolso','data reembolso','refund date','estorno'], valor: ['valor reembolsado','valor do reembolso','refund amount'], data_venda: ['data de pagamento','data de criacao','data da venda','data da compra','purchase date'], bruto: ['recebimento bruto','valor bruto','valor da venda','valor total de pagamento','valor produto principal'], produto: ['nome produto principal','produto','nome do produto'] };
   const desenhar = () => {
     mapa.innerHTML = `<div class="grid2">${campos.map(([k, nome]) => `<label>${nome}<select data-rebmap="${k}"><option value="-1">— não informar —</option>${A.cab.map((c,i) => `<option value="${i}"${A.mapa[k] === i ? ' selected' : ''}>${esc(c)}</option>`).join('')}</select></label>`).join('')}</div>
       <button type="button" class="btn pri" id="rebConferir">Conferir reembolsos</button>`;
@@ -19746,9 +19795,30 @@ async function modalImportarReembolsos() {
       });
       const pedido = { p_ws: S.ws, p_plataforma: f.plataforma.value.trim(), p_linhas: linhas };
       const r = await q(sb.rpc('importar_reembolsos', { ...pedido, p_simular: true }));
-      A.conferido = r.ok ? pedido : null; salvar.disabled = !r.ok; confirma.hidden = !r.ok;
-      const erros = (r.linhas || []).filter(x => x.motivo);
-      resumo.innerHTML = `<div class="panel"><b>${num(r.aplicados)} para atualizar · ${num(r.ignorados)} ignorado(s)</b><p>Valor: ${brl(r.valor)}. Nenhuma alteração foi gravada nesta conferência.</p>
+      let erros = (r.linhas || []).filter(x => x.motivo);
+      A.conferido = pedido; A.aplicarConciliados = !!r.ok;
+      let extra = '', historicosPrevistos = 0;
+      if (f.semOriginal.checked) {
+        if (!f.campanhaReb.value || !(A.mapa.data_venda >= 0) || !(A.mapa.bruto >= 0)) throw new Error('Selecione a campanha, a data da venda e o valor bruto para registrar o histórico.');
+        const naoEncontrados = erros.filter(x => x.motivo === 'Venda não encontrada nesta plataforma');
+        const faltantes = naoEncontrados.map(x => {
+          const row = A.linhas[x.linha - 2], g = k => A.mapa[k] >= 0 ? String(row[A.mapa[k]] ?? '').trim() : '';
+          return { id_externo: g('id_externo'), data: (impData(g('data')) || {}).d || '', data_venda: (impData(g('data_venda')) || {}).d || '', bruto: impNum(g('bruto')), produto: g('produto') };
+        });
+        if (faltantes.length) {
+          const h = { p_ws: S.ws, p_plataforma: pedido.p_plataforma, p_campanha: f.campanhaReb.value, p_linhas: faltantes };
+          const sim = await q(sb.rpc('importar_reembolsos_historicos', { ...h, p_simular: true }));
+          A.historico = sim.aplicados ? h : null;
+          historicosPrevistos = Number(sim.aplicados || 0);
+          const rejeitados = new Set((sim.avisos || []).map(x => x.linha));
+          const resolvidos = new Set(naoEncontrados.filter((_, i) => !rejeitados.has(i + 1)).map(x => x.linha));
+          erros = erros.filter(x => !resolvidos.has(x.linha));
+          extra = `<p>${num(sim.aplicados)} reembolso(s) sem venda original serão registrados no histórico da campanha. ${num(sim.ignorados)} ignorado(s).</p>${(sim.avisos || []).slice(0,10).map(x => `<div class="muted">Linha ${x.linha} do histórico · ${esc(x.motivo)}</div>`).join('')}`;
+        }
+      }
+      const pode = A.aplicarConciliados || !!A.historico; salvar.disabled = !pode; confirma.hidden = !pode;
+      resumo.innerHTML = `<div class="panel"><b>${num(r.aplicados)} para conciliar · ${num(historicosPrevistos)} para registrar no histórico · ${num(erros.length)} pendente(s)</b><p>Valor conciliado: ${brl(r.valor)}. Nenhuma alteração foi gravada nesta conferência.</p>
+        ${extra}
         ${erros.slice(0,30).map(x => `<div class="muted">Linha ${x.linha} · ${esc(x.id_externo || 'sem código')} · ${esc(x.motivo)}</div>`).join('')}${erros.length > 30 ? '<p>Exibindo os primeiros 30 avisos.</p>' : ''}</div>`;
     });
   };
@@ -19762,7 +19832,7 @@ async function modalImportarReembolsos() {
     if (linhas.length < 2 || linhas.length > 5001) throw new Error('O arquivo deve ter cabeçalho e até 5.000 linhas.');
     A.cab = linhas[0].map(String); A.linhas = linhas.slice(1); A.mapa = {};
     const usados = new Set();
-    campos.forEach(([k, , re]) => { const i = A.cab.findIndex((c,j) => !usados.has(j) && re.test(pcNorm(c))); A.mapa[k] = i; if (i >= 0) usados.add(i); });
+    campos.forEach(([k]) => { let i = -1; for (const nome of nomesCampo[k]) { i = A.cab.findIndex((c,j) => !usados.has(j) && pcNorm(c) === nome); if (i >= 0) break; } A.mapa[k] = i; if (i >= 0) usados.add(i); });
     desenhar();
   });
 }
