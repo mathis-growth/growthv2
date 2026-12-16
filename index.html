@@ -7260,7 +7260,6 @@ async function impCarregaRefs() {
   IMPST.existentes = ex;
 }
 async function impLerArquivo(f, txt) {
-  IMPST.campanhaVinculo = '';
   let linhas;
   if (f && /\.xlsx?$/i.test(f.name)) { const X = await pcXlsx(), wb = X.read(await f.arrayBuffer(), { type: 'array' }); linhas = X.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: '' }); }
   else linhas = pcCsv(f ? await f.text() : txt);
@@ -7375,7 +7374,7 @@ const IMP_SIG = {
   vendas: [['venda', 2], ['valor', 1], ['produto', 1.5], ['pagamento', 2], ['parcela', 1.5], ['transacao', 2], ['pedido', 1.5], ['cliente', 1], ['comprador', 1.5], ['status', .5], ['data', .5], ['reembolso', 1]]
 };
 const IMP_ORDEM = ['produtos', 'pessoas', 'fornecedores', 'campanhas', 'vendas'];
-const IMPQ = { itens: [], seq: 0 };
+const IMPQ = { itens: [], seq: 0, campanhas: [] };
 async function impParseArquivo(f) {
   let linhas;
   if (/\.xlsx?$/i.test(f.name)) { const X = await pcXlsx(), wb = X.read(await f.arrayBuffer(), { type: 'array' }); linhas = X.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: '' }); }
@@ -7417,7 +7416,7 @@ async function impAvalia(it, forcar) {
 }
 async function impReavaliaFila() { for (const x of IMPQ.itens.filter(i => i.status === 'pendente')) await impAvalia(x, x.manual ? x.alvo : null); }
 async function impAbre(it) {
-  IMPST.alvo = it.alvo; IMPST.cab = it.cab; IMPST.linhas = it.linhas; IMPST.arquivo = it.nome; IMPST.res = null; IMPST.q = it.id; IMPST.campanhaVinculo = it.campanhaId || '';
+  IMPST.alvo = it.alvo; IMPST.cab = it.cab; IMPST.linhas = it.linhas; IMPST.arquivo = it.nome; IMPST.res = null; IMPST.q = it.id; IMPST.campanhaVinculo = it.campanhaId || IMPST.campanhaVinculo || '';
   await impCarregaRefs(); IMPST.mapa = impAutoMapa(impAlvoCompleto(it.alvo), it.cab);
   if ($('#impAlvo')) $('#impAlvo').value = it.alvo;
   impDesenha(); const r = $('#impRes'); if (r && r.scrollIntoView) r.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -7429,20 +7428,21 @@ function impFilaDesenha() {
   const itens = IMPQ.itens.slice().sort((a, b) => (IMP_ORDEM.indexOf(a.alvo) < 0 ? 9 : IMP_ORDEM.indexOf(a.alvo)) - (IMP_ORDEM.indexOf(b.alvo) < 0 ? 9 : IMP_ORDEM.indexOf(b.alvo)));
   const tipoSel = it => `<select data-qtipo="${it.id}"><option value="">— escolher —</option>${Object.entries(IMP_ALVOS).map(([k, v]) => `<option value="${k}"${it.alvo === k ? ' selected' : ''}>${v.nome}</option>`).join('')}</select>`;
   const linha = it => {
-    if (it.status === 'importado') return `<tr><td><span class="pill good">Importado ✔</span></td><td><b>${esc(it.nome)}</b></td><td>${esc(IMP_ALVOS[it.alvo].nome)}</td><td><small>${esc(it.resumo || '')}</small></td><td colspan="2"></td></tr>`;
-    if (it.status === 'ignorado') return `<tr style="opacity:.55"><td><span class="pill">Ignorado</span></td><td>${esc(it.nome)}</td><td colspan="4"><button class="btn sm" data-qvolta="${it.id}">Voltar para a fila</button></td></tr>`;
+    if (it.status === 'importado') return `<tr><td><span class="pill good">Importado ✔</span></td><td><b>${esc(it.nome)}</b></td><td>${esc(IMP_ALVOS[it.alvo].nome)}</td><td>${it.alvo === 'pessoas' ? esc((IMPQ.campanhas.find(c => c.id === it.campanhaId) || {}).nome || '—') : '—'}</td><td><small>${esc(it.resumo || '')}</small></td><td colspan="2"></td></tr>`;
+    if (it.status === 'ignorado') return `<tr style="opacity:.55"><td><span class="pill">Ignorado</span></td><td>${esc(it.nome)}</td><td colspan="5"><button class="btn sm" data-qvolta="${it.id}">Voltar para a fila</button></td></tr>`;
     const pode = !!it.alvo;
-    return `<tr style="background:${BG[it.estado]}"><td><span class="pill ${PL[it.estado][0]}">${PL[it.estado][1]}</span></td><td><b>${esc(it.nome)}</b><br><small class="muted">${num(it.linhas.length)} linha(s) · ${it.cab.length} coluna(s)</small></td><td style="min-width:170px">${tipoSel(it)}</td><td><small>${esc(it.msg)}</small></td>
+    return `<tr style="background:${BG[it.estado]}"><td><span class="pill ${PL[it.estado][0]}">${PL[it.estado][1]}</span></td><td><b>${esc(it.nome)}</b><br><small class="muted">${num(it.linhas.length)} linha(s) · ${it.cab.length} coluna(s)</small></td><td style="min-width:170px">${tipoSel(it)}</td><td style="min-width:180px">${it.alvo === 'pessoas' ? `<select data-qcamp="${it.id}"><option value="">Sem campanha</option>${IMPQ.campanhas.map(c => `<option value="${c.id}"${it.campanhaId === c.id ? ' selected' : ''}>${esc(c.nome)}</option>`).join('')}</select>` : '<span class="muted">—</span>'}</td><td><small>${esc(it.msg)}</small></td>
       <td><label style="white-space:nowrap"><input type="checkbox" data-qok="${it.id}"${it.ok ? ' checked' : ''}${pode ? '' : ' disabled'} style="width:auto"> Dou ok</label></td>
       <td style="white-space:nowrap"><button class="btn sm pri" data-qabre="${it.id}"${it.ok && it.alvo ? '' : ' disabled'} title="${it.ok ? '' : 'Dê o ok primeiro'}">Conferir de-para</button> <button class="btn sm" data-qign="${it.id}">Ignorar</button></td></tr>`;
   };
   const nVerdes = IMPQ.itens.filter(x => x.status === 'pendente' && x.estado === 'verde' && !x.ok).length;
   el.innerHTML = `<div class="panel"><div class="head"><div><h2 style="margin:0">Arquivos identificados</h2><span class="muted">O sistema olhou as colunas de cada arquivo e disse o que é. <b>Verde</b>: identificado, é só dar o ok. <b>Vermelho</b>: identificado, mas há algo errado (veja o motivo) e o ok autoriza importar só o que está certo. <b>Amarelo</b>: em dúvida ou não encontrado; escolha o tipo. Depois do ok, "Conferir de-para" abre a conferência campo a campo.</span></div>
     <div class="acts">${nVerdes ? `<button class="btn" id="qOkVerdes">Dar ok em todos os verdes (${nVerdes})</button>` : ''}<button class="btn pri" id="qProximo">Conferir o próximo da fila</button></div></div>
-    <div class="tw"><table><thead><tr><th>Situação</th><th>Arquivo</th><th>Tipo de dado</th><th>O que encontrei</th><th>Ok</th><th></th></tr></thead><tbody>${itens.map(linha).join('')}</tbody></table></div>
+    <div class="tw"><table><thead><tr><th>Situação</th><th>Arquivo</th><th>Tipo de dado</th><th>Campanha para Leads</th><th>O que encontrei</th><th>Ok</th><th></th></tr></thead><tbody>${itens.map(linha).join('')}</tbody></table></div>
     <span class="muted" style="font-size:12px">Ordem sugerida: Produtos e Clientes e leads, depois Fornecedores e Campanhas, por último Vendas (a venda precisa achar o cliente e o produto).</span></div>`;
   const it = id => IMPQ.itens.find(x => x.id === Number(id));
   el.querySelectorAll('[data-qok]').forEach(c => c.onchange = () => { it(c.dataset.qok).ok = c.checked; impFilaDesenha(); });
+  el.querySelectorAll('[data-qcamp]').forEach(s => s.onchange = () => { const x = it(s.dataset.qcamp); x.campanhaId = s.value; if (IMPST.q === x.id) { IMPST.campanhaVinculo = s.value; impDesenha(); } });
   el.querySelectorAll('[data-qtipo]').forEach(s => s.onchange = () => act(async () => { const x = it(s.dataset.qtipo); x.ok = false; if (!s.value) { x.alvo = ''; x.manual = false; x.estado = 'amarelo'; x.msg = 'Escolha o tipo de dado.'; x.duvida = false; } else { x.manual = true; await impAvalia(x, s.value); } impFilaDesenha(); }));
   el.querySelectorAll('[data-qabre]').forEach(b => b.onclick = () => act(async () => { await impAbre(it(b.dataset.qabre)); }));
   el.querySelectorAll('[data-qign]').forEach(b => b.onclick = () => { it(b.dataset.qign).status = 'ignorado'; impFilaDesenha(); });
@@ -7457,6 +7457,7 @@ async function impPosImporta() {
 }
 async function vImportar(m) {
   const st = ehStarter();
+  IMPQ.campanhas = await q(sb.from('campanhas').select('id,nome').eq('workspace_id', S.ws).order('nome').limit(5000)).catch(() => []);
   if (IMPQ.ws !== S.ws) { IMPQ.ws = S.ws; IMPQ.itens = []; IMPST.cab = []; IMPST.linhas = []; IMPST.q = null; IMPST.res = null; }
   m.innerHTML = `<div class="head"><div><h1>Importar e validar dados</h1><span class="muted">${st ? 'Cliente Growth Starter: suba as planilhas que o cliente enviou, confira o de-para e importe para montar o diagnóstico.' : 'Suba planilhas do cliente, confira o de-para entre as colunas dele e os campos do Growths e importe.'}</span></div></div>
     <div class="panel"><h2 style="margin:0">Suba os arquivos do cliente</h2><span class="muted">Escolha vários de uma vez (CSV ou Excel). O sistema identifica o que há em cada um e mostra aqui para você dar o ok.</span>
@@ -7466,12 +7467,16 @@ async function vImportar(m) {
       <div class="grid3"><label>Tipo de dado<select id="impAlvo">${Object.entries(IMP_ALVOS).map(([k, v]) => `<option value="${k}"${IMPST.alvo === k ? ' selected' : ''}>${v.nome}</option>`).join('')}</select></label>
         <label>Arquivo (.csv, .xlsx)<input type="file" id="impArq" accept=".csv,.txt,.xlsx,.xls"></label>
         <label>Ou cole aqui (com o cabeçalho)<textarea id="impTxt" rows="2" placeholder="nome;email;telefone&#10;Ana;ana@x.com;11999990000"></textarea></label></div>
+      <div id="impCampanhaBox"><label style="max-width:520px">Campanha para vincular Leads (opcional)<select id="impCampanhaInicio"><option value="">Sem campanha</option>${IMPQ.campanhas.map(c => `<option value="${c.id}"${IMPST.campanhaVinculo === c.id ? ' selected' : ''}>${esc(c.nome)}</option>`).join('')}${IMPQ.campanhas.length ? '' : '<option disabled>Nenhuma campanha encontrada neste cliente</option>'}</select></label>
+      <span class="muted">Vale para Leads novos e existentes sem campanha.</span></div>
       <div class="acts"><button class="btn pri" id="impLer">Ler e conferir</button><button class="btn" id="impMod">Baixar modelo em branco (CSV)</button></div>
       <span class="muted" id="impDica"></span></div>
     <div id="impRes" style="display:flex;flex-direction:column;gap:16px"></div>`;
   if (S.impVolta) { m.insertAdjacentHTML('afterbegin', dgImpVoltaHtml()); const vb = m.querySelector('#impVoltaDg'); if (vb) vb.onclick = () => { const v = S.impVolta; S.impVolta = null; S.ws = S.wsBase = v.ws; S.perm = null; S.permWs = null; if ($('#wsSel')) $('#wsSel').innerHTML = opts(S.workspaces, 'id', 'nome', v.ws); S.view = 'gro-diag'; S.dgSel = v.dgSel; (S.abas = S.abas || {}).dg = 'dados'; render(); }; } // v0.238
   const dica = () => { $('#impDica').textContent = 'Ordem sugerida: Produtos e Clientes e leads → Campanhas → Vendas. Campos esperados: ' + IMP_ALVOS[IMPST.alvo].campos.map(c => c.l + (c.req ? '*' : '')).join(', ') + '.'; }; dica();
-  $('#impAlvo').onchange = e => { IMPST.alvo = e.target.value; IMPST.cab = []; IMPST.linhas = []; IMPST.res = null; IMPST.q = null; IMPST.campanhaVinculo = ''; dica(); impDesenha(); };
+  $('#impCampanhaInicio').onchange = e => { IMPST.campanhaVinculo = e.target.value; if (IMPST.q) { const it = IMPQ.itens.find(x => x.id === IMPST.q); if (it) it.campanhaId = e.target.value; } };
+  $('#impAlvo').onchange = e => { IMPST.alvo = e.target.value; IMPST.cab = []; IMPST.linhas = []; IMPST.res = null; IMPST.q = null; $('#impCampanhaBox').hidden = !['pessoas', 'vendas'].includes(e.target.value); dica(); impDesenha(); };
+  $('#impCampanhaBox').hidden = !['pessoas', 'vendas'].includes(IMPST.alvo);
   $('#impLerTodos').onclick = () => act(async () => {
     const fs = [...($('#impMulti').files || [])]; if (!fs.length) throw new Error('Escolha um ou mais arquivos.');
     for (const f of fs) { const p = await impParseArquivo(f); if (!p) { toast(f.name + ': precisa de cabeçalho e ao menos uma linha. Ignorado.', true); continue; } const it = { id: ++IMPQ.seq, nome: f.name, cab: p.cab, linhas: p.linhas, status: 'pendente', ok: false, manual: false }; IMPQ.itens.push(it); await impAvalia(it); }
